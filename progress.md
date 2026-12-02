@@ -23,7 +23,8 @@ Piper or openWakeWord, which only the Victus can verify.
 
 | Milestone | Code | Tests written | Executed (office, fakes only) |
 |---|---|---|---|
-| 3.1 Voice architecture: state machine, interfaces, settings, schemas, fakes | ✅ written | ✅ `test_voice_foundation.py` | see "Execution log" below |
+| 3.1 Voice architecture: state machine, interfaces, settings, schemas, fakes | ✅ written | ✅ `test_voice_foundation.py` | ✅ passed (fakes) |
+| 3.2 Audio devices, PortAudio adapter, VAD, microphone stream, recorder | ✅ written | ✅ `test_voice_audio.py` | ✅ passed (fakes + stub `sounddevice`) |
 
 ### Execution log (office laptop, scratch venv, fakes only)
 
@@ -31,6 +32,19 @@ Piper or openWakeWord, which only the Victus can verify.
   `SettingsPatch` did not reject duplicate provider orders). Fixed in 3.1. `ruff` reports 70
   line-length errors and `mypy --strict` reports 56 errors in Phase 2 code; those are NOT fixed
   here (not part of this phase) and `verify.ps1` will fail on them until they are.
+
+### 3.2 notes
+
+- Capture runs **in the backend** (PortAudio via `sounddevice`, optional extra `voice-audio`); the UI never
+  receives audio. Blocks are 20 ms, 16 kHz mono; 32/48 kHz capture is decimated, and if 16 kHz is
+  refused the stream retries at 48 kHz.
+- Memory is bounded: the block queue drops its oldest block when the reader falls behind, and a
+  recording stops at the configured maximum (hard cap 120 s). Nothing is written to disk.
+- Voice activity detection is adaptive **energy** based (no model). It cannot tell speech from other
+  loud sounds. A steady noise level above the threshold is not absorbed: use the "low" sensitivity.
+- The real PortAudio calls (`sounddevice`) are only exercised against a stub module here. Whether
+  Windows MME accepts 16 kHz, how device names look, and the permission-denied error text are
+  assumptions to verify on the Victus.
 
 ## Phase 2 — AI brain
 

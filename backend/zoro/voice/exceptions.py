@@ -65,6 +65,12 @@ class AudioDeviceError(VoiceError):
     code = "audio_device_error"
 
 
+class StreamClosed(VoiceError):
+    """The microphone stream was closed on purpose while someone was still reading from it."""
+
+    code = "stream_closed"
+
+
 class AudioTooLarge(VoiceError):
     code = "audio_too_large"
 

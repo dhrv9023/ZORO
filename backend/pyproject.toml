@@ -27,6 +27,8 @@ dev = [
   "mypy>=1.10",
   "types-psutil",
 ]
+# Voice engines are optional and imported lazily, so text chat never needs them.
+voice-audio = ["sounddevice>=0.5"]
 
 [project.scripts]
 zoro-backend = "zoro.__main__:main"
@@ -55,3 +57,7 @@ python_version = "3.11"
 strict = true
 plugins = ["pydantic.mypy"]
 packages = ["zoro"]
+
+[[tool.mypy.overrides]]
+module = ["sounddevice", "faster_whisper", "ctranslate2", "piper", "openwakeword", "openwakeword.*", "numpy"]
+ignore_missing_imports = true

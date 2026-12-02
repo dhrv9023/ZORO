@@ -13,6 +13,7 @@ from zoro.voice import pcm
 from zoro.voice.cancel import CancelToken
 from zoro.voice.config import FRAME_MS
 from zoro.voice.exceptions import (
+    AudioDeviceError,
     DeviceNotFound,
     ModelMissing,
     NoInputDevice,
@@ -41,7 +42,9 @@ from zoro.voice.models import (
 
 
 class FakeInput:
-    """Plays a scripted list of blocks from a thread, then silence until stopped."""
+    """Plays a scripted list of blocks from a thread, then `tail_silence_blocks` of silence, then
+    nothing (a quiet but connected microphone). There is no pacing: the whole script is delivered
+    as fast as the consumer's queue accepts it, so tests run in milliseconds, not audio time."""
 
     def __init__(
         self,
@@ -49,15 +52,13 @@ class FakeInput:
         block_samples: int,
         on_block: BlockCallback,
         on_closed: ClosedCallback,
-        pace_s: float,
-        then_silence: bool,
+        tail_silence_blocks: int,
     ) -> None:
         self._blocks = list(blocks)
         self._silence = bytes(block_samples * 2)
         self._on_block = on_block
         self.on_closed = on_closed
-        self._pace_s = pace_s
-        self._then_silence = then_silence
+        self._tail = tail_silence_blocks
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.started = False
@@ -75,15 +76,14 @@ class FakeInput:
             if index < len(self._blocks):
                 block = self._blocks[index]
                 index += 1
-            elif self._then_silence:
+            elif index < len(self._blocks) + self._tail:
+                index += 1
                 block = self._silence
             else:
                 self._stop.wait(0.005)
                 continue
             self._on_block(block)
             self.delivered += 1
-            if self._pace_s:
-                self._stop.wait(self._pace_s)
 
     def disconnect(self, reason: str = "device removed") -> None:
         self._stop.set()
@@ -163,14 +163,15 @@ class FakeAudioBackend:
             ),
         ]
         self.script: list[bytes] = []
-        self.then_silence = True
-        self.pace_s = 0.0
+        self.tail_silence_blocks = 400
         self.realtime_factor = 0.0
         self.open_error: VoiceError | None = None
         self.output_error: VoiceError | None = None
         self.inputs: list[FakeInput] = []
         self.outputs: list[FakeOutput] = []
         self.opened_input_devices: list[str | None] = []
+        self.opened_rates: list[int] = []
+        self.unsupported_rates: set[int] = set()
 
     def list_devices(self) -> list[AudioDevice]:
         return list(self.devices)
@@ -190,9 +191,12 @@ class FakeAudioBackend:
             raise NoInputDevice("No microphone found")
         if device is not None and device not in {d.name for d in inputs}:
             raise DeviceNotFound(f"Microphone {device!r} not found")
+        self.opened_rates.append(sample_rate)
+        if sample_rate in self.unsupported_rates:
+            raise AudioDeviceError(f"Invalid sample rate {sample_rate}")
         self.opened_input_devices.append(device)
         handle = FakeInput(
-            self.script, block_samples, on_block, on_closed, self.pace_s, self.then_silence
+            self.script, block_samples, on_block, on_closed, self.tail_silence_blocks
         )
         self.script = []
         self.inputs.append(handle)
