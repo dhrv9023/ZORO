@@ -19,6 +19,7 @@ import functools
 import logging
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -33,6 +34,7 @@ from zoro.voice.audio_capture import MicStream, Recorder, Recording, StopReason
 from zoro.voice.audio_devices import SoundDeviceBackend, snapshot_devices
 from zoro.voice.cancel import CancelToken
 from zoro.voice.config import (
+    FRAME_MS,
     LAST_RECORDING_TTL_S,
     LEVEL_EMIT_HZ,
     MIN_SPEECH_MS,
@@ -46,6 +48,7 @@ from zoro.voice.exceptions import (
     NoInputDevice,
     VoiceDisabled,
     VoiceError,
+    WakeWordUnavailable,
 )
 from zoro.voice.interfaces import AudioBackend, SttEngine, TtsEngine, WakeWordEngine
 from zoro.voice.models import (
@@ -83,6 +86,13 @@ from zoro.voice.transcription import (
     catalog,
 )
 from zoro.voice.tts import PiperEngine
+from zoro.voice.vad import EnergyVad
+from zoro.voice.wakeword import (
+    FrameAggregator,
+    OpenWakeWordEngine,
+    WakeWordGate,
+    sensitivity_to_threshold,
+)
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +102,7 @@ ERROR_RESET_S = 8.0
 UNSTICK_S = 2.0
 SESSION_COOLDOWN_S = 0.3  # pause between a reply and listening again, so its tail is not heard
 BARGE_IN_MS = 500  # speech this long over the speaker interrupts it (opt-in)
+WAKE_FOLLOWUP_S = 6.0  # after the wake phrase, how long to wait for the request to begin
 
 Mode = Literal["push_to_talk", "continuous", "wake_word"]
 
@@ -111,7 +122,7 @@ def build_default_engines(config: AppConfig) -> VoiceEngines:
         audio=SoundDeviceBackend(),
         stt=FasterWhisperEngine(config),
         tts=PiperEngine(config),
-        wake=None,
+        wake=OpenWakeWordEngine(config),
         downloader=ModelDownloader(config),
     )
 
@@ -141,6 +152,10 @@ class VoiceManager:
         self._session_token: CancelToken | None = None
         self._session_mode: Mode | None = None
         self._queued_ptt = False
+        self._manual_wake = False  # the mic button pressed while waiting for the wake phrase
+        self._wake_carry = False  # a barge-in already counted as the wake phrase
+        self._barge_preload: list[bytes] = []
+        self.false_activations = 0
         self._replies: dict[str, ReplyRun] = {}
         self._reply: ReplyRun | None = None
         self._conversation_id: str | None = None
@@ -163,6 +178,8 @@ class VoiceManager:
         self._pump_task = self._spawn(self._pump(), "voice-events")
         if self._settings.microphone_enabled:
             self.machine.go(S.IDLE)
+            if self._settings.wake_word_on_startup and self._settings.voice_mode == "wake_word":
+                self._spawn(self._start_wake(), "voice-wake-startup")
 
     async def aclose(self) -> None:
         self._closed = True
@@ -513,9 +530,10 @@ class VoiceManager:
         if set_conversation:
             self._conversation_id = conversation_id
         if self._session_token is not None:
-            # Hands-free listening is already on; the button only silences ZORO.
-            if self._reply is not None:
-                self._abort_reply(self._reply, "new_request")
+            if self._session_mode == "wake_word" and self.machine.state == S.WAKE_WORD_LISTENING:
+                self._manual_wake = True  # manual activation: same as hearing the wake phrase
+            elif self._reply is not None:
+                self._abort_reply(self._reply, "new_request")  # the button only silences ZORO
             return
         state = self.machine.state
         if state in (S.RECORDING, S.LISTENING) and self._capturing():
@@ -863,12 +881,7 @@ class VoiceManager:
         if mode == "continuous":
             self._start_continuous()
         else:
-            self._emit_error(
-                VoiceError(
-                    "Wake-word listening is not available yet.",
-                    "It needs a trained 'Hey Zoro' model. Push-to-talk and continuous mode work.",
-                )
-            )
+            await self._start_wake()
 
     def _start_continuous(self) -> None:
         token = CancelToken()
@@ -909,6 +922,7 @@ class VoiceManager:
                         start_recording=False,
                         no_speech_timeout_s=float(self._settings.voice_conversation_timeout_s),
                         on_speech_start=functools.partial(self._on_speech_start, rec_id),
+                        preload=self._take_preload(),
                     ).record(token)
                 except Cancelled:
                     if session.cancelled:
@@ -926,13 +940,216 @@ class VoiceManager:
                     reason = "timeout"
                     break
                 reply = await self._after_recording(rec, rec_id, token, standing=True)
-                if reply is not None and reply.finished is not None:
-                    await reply.finished
-                    await asyncio.sleep(SESSION_COOLDOWN_S)
+                await self._await_reply(reply, wake_mode=False)
         finally:
             self._session_token = None
             self._session_mode = None
             self._emit("voice.session", active=False, mode="continuous", reason=reason)
+            if self.machine.state not in (S.ERROR, S.DISABLED) and self._reply is None:
+                self._go_rest()
+            self._publish_state()
+
+    def _take_preload(self) -> list[bytes]:
+        blocks, self._barge_preload = self._barge_preload, []
+        return blocks
+
+    async def _await_reply(self, reply: ReplyRun | None, wake_mode: bool) -> None:
+        """Wait until a submitted reply has been spoken; optionally listen for a barge-in."""
+        if reply is None or reply.finished is None:
+            return
+        monitor = None
+        if self._settings.voice_barge_in:
+            monitor = self._spawn(self._barge_in_monitor(reply, wake_mode), "voice-barge-in")
+        try:
+            await reply.finished
+        finally:
+            if monitor is not None:
+                monitor.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await monitor
+        await asyncio.sleep(SESSION_COOLDOWN_S)
+
+    async def _barge_in_monitor(self, reply: ReplyRun, wake_mode: bool) -> None:
+        """Opt-in: keep the microphone open while ZORO speaks and stop it when the user talks over
+        it (continuous mode) or says the wake phrase (wake mode). Without echo cancellation, speaker
+        sound can leak into the microphone, so this is best used with headphones."""
+        s = self._settings
+        wake = self._eng.wake
+        stream = self._mic_stream()
+        recent: deque[bytes] = deque(maxlen=BARGE_IN_MS // FRAME_MS + 5)
+        use_wake = wake_mode and wake is not None
+        gate = WakeWordGate(
+            sensitivity_to_threshold(s.voice_wake_sensitivity), s.voice_wake_cooldown_s
+        )
+        aggregator = FrameAggregator(wake.frame_samples if wake is not None else 1280)
+        vad = EnergyVad("low")
+        speech_ms = 0
+        try:
+            await self._open_mic(stream)
+            if use_wake:
+                assert wake is not None
+                wake.reset()
+            while not reply.aborted and reply.turn_id in self._replies:
+                try:
+                    block = await asyncio.wait_for(stream.next_block(), 0.5)
+                except TimeoutError:
+                    continue
+                recent.append(block)
+                hit = False
+                if use_wake:
+                    assert wake is not None
+                    for frame in aggregator.add(block):
+                        score = await asyncio.to_thread(wake.process, frame)
+                        hit = gate.update(score) or hit
+                else:
+                    speech_ms = speech_ms + FRAME_MS if vad.block_is_speech(block) else 0
+                    hit = speech_ms >= BARGE_IN_MS
+                if hit:
+                    if use_wake:
+                        self._wake_carry = True
+                        self._emit(
+                            "voice.wakeword.detected", score=None, manual=False, during="speech"
+                        )
+                    else:
+                        self._barge_preload = list(recent)
+                    self.interrupt("barge_in")
+                    return
+        except (VoiceError, Cancelled) as exc:
+            log.info("Barge-in listening stopped: %s", getattr(exc, "message", exc))
+        finally:
+            await self._close_mic(stream)
+
+    async def _start_wake(self) -> bool:
+        wake = self._eng.wake
+        path = self._settings.voice_wake_model_path
+        if wake is None:
+            self._emit_error(
+                WakeWordUnavailable(
+                    "Wake-word listening is not available: no wake-word engine is installed.",
+                    "Push-to-talk and continuous mode work without it.",
+                )
+            )
+            return False
+        status = await asyncio.to_thread(wake.status, path)
+        if status.status != "ok":
+            self._emit_error(WakeWordUnavailable(status.detail, status.hint))
+            self._emit("voice.engine.status", **self._engine_status())
+            return False
+        assert path is not None
+        try:
+            await asyncio.to_thread(wake.load, path)
+        except VoiceError as exc:
+            self._emit_error(exc)
+            return False
+        token = CancelToken()
+        self._session_token, self._session_mode = token, "wake_word"
+        self._emit("voice.session", active=True, mode="wake_word", reason=None)
+        self._publish_state()
+        self._begin(self._run_wake(token), "wake")
+        return True
+
+    async def _next_block(
+        self, stream: MicStream, session: CancelToken, poll_s: float | None = None
+    ) -> bytes | None:
+        """The next block, or None if `poll_s` passes without one. Cancelled with the session."""
+        read = asyncio.ensure_future(stream.next_block())
+        cancelled = asyncio.ensure_future(session.wait())
+        try:
+            await asyncio.wait(
+                {read, cancelled}, timeout=poll_s, return_when=asyncio.FIRST_COMPLETED
+            )
+            if cancelled.done():
+                raise Cancelled(session.reason or "cancelled")
+            return read.result() if read.done() else None
+        finally:
+            for task in (read, cancelled):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(read, cancelled, return_exceptions=True)
+
+    async def _listen_for_wake(self, stream: MicStream, session: CancelToken) -> bool:
+        """Blocks until the wake phrase is heard (or the mic button is pressed). True if manual."""
+        wake = self._eng.wake
+        assert wake is not None
+        s = self._settings
+        gate = WakeWordGate(
+            sensitivity_to_threshold(s.voice_wake_sensitivity), s.voice_wake_cooldown_s
+        )
+        aggregator = FrameAggregator(wake.frame_samples)
+        wake.reset()
+        while True:
+            block = await self._next_block(stream, session, poll_s=0.05)
+            if self._manual_wake:
+                self._manual_wake = False
+                self._emit("voice.wakeword.detected", score=None, manual=True, during="idle")
+                return True
+            if block is None:
+                continue
+            for frame in aggregator.add(block):
+                score = await asyncio.to_thread(wake.process, frame)
+                if gate.update(score):
+                    self._emit(
+                        "voice.wakeword.detected",
+                        score=round(score, 3),
+                        manual=False,
+                        during="idle",
+                    )
+                    return False
+
+    async def _run_wake(self, session: CancelToken) -> None:
+        reason = "stopped"
+        try:
+            if self._reply is not None and self._reply.finished is not None:
+                await self._reply.finished
+            while not session.cancelled:
+                self._go_rest()
+                token = CancelToken()
+                self._utterance = token
+                stream = self._mic_stream()
+                rec_id = self._new_id("r")
+                reply: ReplyRun | None = None
+                try:
+                    await self._open_mic(stream)
+                    if self._wake_carry:  # "Hey Zoro" was just heard while ZORO was talking
+                        self._wake_carry = False
+                    else:
+                        self._go(S.WAKE_WORD_LISTENING)
+                        await self._listen_for_wake(stream, session)
+                    self._go(S.LISTENING)
+                    rec = await self._recorder(
+                        stream,
+                        start_recording=False,
+                        no_speech_timeout_s=WAKE_FOLLOWUP_S,
+                        on_speech_start=functools.partial(self._on_speech_start, rec_id),
+                    ).record(token)
+                except Cancelled:
+                    if session.cancelled:
+                        reason = session.reason or "stopped"
+                        break
+                    continue  # this request was discarded; go back to listening for the phrase
+                except VoiceError as exc:
+                    self._on_capture_failure(exc)
+                    reason = "error"
+                    break
+                finally:
+                    await self._close_mic(stream)
+                    self._emit_level(0.0)
+                if rec.reason == StopReason.NO_SPEECH:
+                    self.false_activations += 1
+                    self._emit("voice.wakeword.timeout", false_activations=self.false_activations)
+                    continue  # woken by something that was not a request: back to waiting
+                reply = await self._after_recording(rec, rec_id, token, standing=True)
+                await self._await_reply(reply, wake_mode=True)
+        finally:
+            wake = self._eng.wake
+            if wake is not None:
+                with contextlib.suppress(Exception):
+                    wake.unload()
+            self._session_token = None
+            self._session_mode = None
+            self._manual_wake = False
+            self._wake_carry = False
+            self._emit("voice.session", active=False, mode="wake_word", reason=reason)
             if self.machine.state not in (S.ERROR, S.DISABLED) and self._reply is None:
                 self._go_rest()
             self._publish_state()
@@ -974,6 +1191,14 @@ class VoiceManager:
             await self._wait_activity()
             if new.voice_mode == "continuous":
                 self._start_continuous()
+            elif new.voice_mode == "wake_word":
+                await self._start_wake()
+        elif self._session_mode == "wake_word" and (
+            old.voice_wake_model_path != new.voice_wake_model_path
+        ):
+            self._stop_session("model_changed")
+            await self._wait_activity()
+            await self._start_wake()
         self._publish_state()
         self._emit("voice.engine.status", **self._engine_status())
 
@@ -999,6 +1224,9 @@ class VoiceManager:
             for engine in (self._eng.stt, self._eng.tts):
                 with contextlib.suppress(Exception):
                     await engine.unload()
+            if self._eng.wake is not None:
+                with contextlib.suppress(Exception):
+                    self._eng.wake.unload()
 
     async def devices(self) -> dict[str, Any]:
         s = self._settings

@@ -763,7 +763,7 @@ def test_wake_word_mode_is_honestly_unavailable_without_an_engine(env: Env) -> N
         await rig.start()
         rig.voice.set_mode("wake_word", True, None, False)
         error = await rig.until_event("voice.error")
-        assert error["code"] == "voice_error" and "not available" in error["message"]
+        assert error["code"] == "wakeword_unavailable" and "not available" in error["message"]
         assert rig.voice.machine.state == S.IDLE and rig.audio.inputs == []
         await rig.stop()
 
@@ -1111,7 +1111,9 @@ def test_default_engines_are_all_local() -> None:
         "piper",
         "sounddevice",
     )
-    assert engines.wake is None  # no wake-word model ships with ZORO
+    assert engines.wake is not None and engines.wake.name == "openwakeword"
+    # No wake-word model ships with ZORO, so the engine reports "not configured", never "ok".
+    assert engines.wake.status(None).status == "not_configured"
 
 
 # --- REST and WebSocket -----------------------------------------------------------------

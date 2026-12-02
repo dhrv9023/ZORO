@@ -32,6 +32,10 @@ def main(argv: list[str] | None = None) -> int:
         from zoro.cli import keys_command
 
         return keys_command(args[1:])
+    if args[:1] == ["voice"]:
+        from zoro.cli import voice_command
+
+        return voice_command(args[1:])
 
     config = AppConfig()
     setup_logging(config)

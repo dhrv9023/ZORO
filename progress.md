@@ -28,6 +28,7 @@ Piper or openWakeWord, which only the Victus can verify.
 | 3.3 Speech-to-text: faster-whisper engine, model store, consent-gated download, CPU fallback | ✅ written | ✅ `test_voice_stt.py` | ✅ passed (fake `faster_whisper`) |
 | 3.4 Text-to-speech (Piper), sentence chunking, voice choice, interruptible playback | ✅ written | ✅ `test_voice_tts.py` | ✅ passed (fake `piper`, fake speaker) |
 | 3.5 VoiceManager on the real orchestrator; PTT, continuous, barge-in, confirm/retry; WS + REST | ✅ written | ✅ `test_voice_manager.py` | ✅ passed (fakes, real orchestrator + DB) |
+| 3.6 Wake word: openWakeWord adapter, detection gate, wake session, manual activation, opt-in barge-in, voice CLI | ✅ written, **no model** | ✅ `test_voice_wakeword.py`, `test_voice_cli.py` | ✅ passed (fake engine; **the real "Hey Zoro" path is NOT verified**) |
 
 ### Execution log (office laptop, scratch venv, fakes only)
 
@@ -53,7 +54,7 @@ Piper or openWakeWord, which only the Victus can verify.
 
 - **No model is downloaded or loaded at startup.** A model loads on first use and only from disk
   (`local_files_only=True`). Downloading is a separate, explicit action (the consent step lands with
-  the API in 3.5) into ``%LOCALAPPDATA%\ZORO\models\whisper\<size>``; an interrupted download stays in
+  the API in 3.5) into `%LOCALAPPDATA%\ZORO\models\whisper\<size>`; an interrupted download stays in
   `<size>.partial` and is resumed, never used.
 - **Device**: `auto` uses the GPU only when CTranslate2 reports one *and* loading and the first run
   succeed; otherwise it falls back to CPU (int8) and the reason is shown ("cuDNN not found", "GPU out
@@ -68,7 +69,7 @@ Piper or openWakeWord, which only the Victus can verify.
 
 ### 3.4 notes
 
-- **Voices are whatever is in `%LOCALAPPDATA%\ZOROoices`** (a `.onnx` plus its `.onnx.json`). ZORO
+- **Voices are whatever is in `%LOCALAPPDATA%\ZORO\voices`** (a `.onnx` plus its `.onnx.json`). ZORO
   lists only those files, reads the language from each config, and never downloads or invents a voice.
   If no Hindi voice is installed, Hindi replies use an English voice and the UI says so.
 - Reads the AI's reply text with markdown, URLs, emoji and code blocks removed; nothing is rewritten.
@@ -94,9 +95,29 @@ Piper or openWakeWord, which only the Victus can verify.
 - Transcripts and replies are never written to the log (only lengths), and no audio is ever written to disk.
 - `voice.*` messages are validated like every other WebSocket message; voice settings are changed through
   the existing settings store (`PATCH /api/settings` or `voice.configure`, which only accepts voice keys).
-- **Wake word is not wired yet** (3.6): `wake_word` mode reports itself unavailable.
 - Existing test updated on purpose: `test_api.py` expected the voice component to be `not_implemented`; it is
   now `not_configured` (voice exists and is off by default).
+
+### 3.6 notes: wake word (read this before expecting "Hey Zoro" to work)
+
+- **ZORO ships no wake-word model, and none is trained.** openWakeWord provides pre-trained phrases such
+  as "hey jarvis", not "Hey Zoro". Wake-word mode therefore stays **unavailable** until you train a model
+  (openWakeWord's synthetic-data training notebook; needs Linux, Colab or WSL) and set its `.onnx` path in
+  Settings → Voice → Wake word. ZORO never substitutes another phrase and never calls the mode working
+  when no model is set: it shows "No 'Hey Zoro' wake-word model is set" with what to do.
+- openWakeWord also needs two small feature models: `python -m zoro voice setup-wakeword` (an explicit
+  download you run yourself). On Windows it runs with ONNX (no TFLite).
+- Everything else is implemented and tested with a fake engine: the 80 ms frame aggregation, the
+  detection gate (2 consecutive frames over the threshold, then a cooldown, so one phrase wakes once),
+  sensitivity, a session that closes the mic while ZORO thinks and speaks, **false activations** (woken
+  but no request within 6 s: counted, not sent anywhere), and **manual activation** (the mic button
+  works as if the phrase was heard, so push-to-talk is always a fallback).
+- **Barge-in is opt-in** (`voice_barge_in`, off by default): the microphone stays open while ZORO speaks;
+  talking over it interrupts it (continuous mode), or the wake phrase does (wake mode). With speakers
+  and no echo cancellation ZORO can hear itself; headphones avoid that. Unverified on real audio.
+- Wake-word processing is local; no audio leaves the PC.
+- `python -m zoro voice status|devices|voices|mic-test|speak-test|stt-test|download-stt|setup-wakeword`
+  exist so each piece can be checked on the Victus without the UI.
 
 ## Phase 2 — AI brain
 

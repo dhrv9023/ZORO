@@ -60,6 +60,7 @@ class FakeInput:
         self.on_closed = on_closed
         self._tail = tail_silence_blocks
         self._stop = threading.Event()
+        self._extra: list[bytes] = []
         self._thread: threading.Thread | None = None
         self.started = False
         self.closed = False
@@ -79,11 +80,17 @@ class FakeInput:
             elif index < len(self._blocks) + self._tail:
                 index += 1
                 block = self._silence
+            elif self._extra:
+                block = self._extra.pop(0)
             else:
                 self._stop.wait(0.005)
                 continue
             self._on_block(block)
             self.delivered += 1
+
+    def inject(self, blocks: list[bytes]) -> None:
+        """Deliver more audio after the scripted blocks (and their silence tail) are used up."""
+        self._extra.extend(blocks)
 
     def disconnect(self, reason: str = "device removed") -> None:
         self._stop.set()
