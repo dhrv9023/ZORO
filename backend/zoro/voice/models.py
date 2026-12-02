@@ -79,6 +79,8 @@ class Transcript(BaseModel):
     device: str = "cpu"
     model: str = ""
     elapsed_s: float = 0.0
+    # Why the GPU was not used when the user (or "auto") asked for it. None when it was not needed.
+    fallback_reason: str | None = None
 
 
 class TurnTiming(BaseModel):

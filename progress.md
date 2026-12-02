@@ -25,6 +25,7 @@ Piper or openWakeWord, which only the Victus can verify.
 |---|---|---|---|
 | 3.1 Voice architecture: state machine, interfaces, settings, schemas, fakes | ✅ written | ✅ `test_voice_foundation.py` | ✅ passed (fakes) |
 | 3.2 Audio devices, PortAudio adapter, VAD, microphone stream, recorder | ✅ written | ✅ `test_voice_audio.py` | ✅ passed (fakes + stub `sounddevice`) |
+| 3.3 Speech-to-text: faster-whisper engine, model store, consent-gated download, CPU fallback | ✅ written | ✅ `test_voice_stt.py` | ✅ passed (fake `faster_whisper`) |
 
 ### Execution log (office laptop, scratch venv, fakes only)
 
@@ -45,6 +46,23 @@ Piper or openWakeWord, which only the Victus can verify.
 - The real PortAudio calls (`sounddevice`) are only exercised against a stub module here. Whether
   Windows MME accepts 16 kHz, how device names look, and the permission-denied error text are
   assumptions to verify on the Victus.
+
+### 3.3 notes
+
+- **No model is downloaded or loaded at startup.** A model loads on first use and only from disk
+  (`local_files_only=True`). Downloading is a separate, explicit action (the consent step lands with
+  the API in 3.5) into `%LOCALAPPDATA%\ZORO\models\whisper\<size>`; an interrupted download stays in
+  `<size>.partial` and is resumed, never used.
+- **Device**: `auto` uses the GPU only when CTranslate2 reports one *and* loading and the first run
+  succeed; otherwise it falls back to CPU (int8) and the reason is shown ("cuDNN not found", "GPU out
+  of memory"…). After a GPU failure ZORO stays on CPU until you pick another device setting or restart.
+- **Language**: automatic detection, or forced `en` / `hi`. Hinglish decodes as Hindi with a
+  Roman-script prompt. **That bias is untested**; whisper may still return Devanagari for Hindi
+  speech. The transcript is kept exactly as heard and never translated.
+- Model size and VRAM figures in the UI are documentation estimates, labelled as such. Only the size on
+  disk is measured.
+- Whether `faster_whisper.utils.download_model(size, output_dir=...)`, `WhisperModel(..., local_files_only=True)`
+  and the CUDA error texts match the installed faster-whisper version is **not verified**.
 
 ## Phase 2 — AI brain
 
