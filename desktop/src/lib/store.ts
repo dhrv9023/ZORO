@@ -6,7 +6,9 @@ import type {
   StoredMessage,
   SystemMetrics,
   UserSettings,
+  VoiceEvent,
 } from "./types";
+import { applyVoiceEvent, initialVoice, resetVoice, type VoiceView } from "./voiceState";
 
 export type Connection = "connecting" | "online" | "offline" | "failed";
 
@@ -26,6 +28,7 @@ export interface ZoroState {
   conversationId: string | null;
   /** Id of the turn currently streaming, if any. */
   activeTurn: string | null;
+  voice: VoiceView;
 }
 
 export const initialState: ZoroState = {
@@ -40,6 +43,7 @@ export const initialState: ZoroState = {
   messages: [],
   conversationId: null,
   activeTurn: null,
+  voice: initialVoice,
 };
 
 export type Action =
@@ -49,7 +53,9 @@ export type Action =
   | { type: "settings"; settings: UserSettings }
   | { type: "chat.sent"; entry: ChatEntry }
   | { type: "conversation.new" }
-  | { type: "conversation.loaded"; conversationId: string; messages: StoredMessage[] };
+  | { type: "conversation.loaded"; conversationId: string; messages: StoredMessage[] }
+  | { type: "voice.dismiss" }
+  | { type: "voice.loaded"; engines?: VoiceView["engines"]; devices?: VoiceView["devices"] };
 
 export const replyId = (turnId: string) => `r-${turnId}`;
 
@@ -60,6 +66,22 @@ function withMetrics(state: ZoroState, metrics: SystemMetrics): ZoroState {
 
 function withMessages(state: ZoroState, ...entries: ChatEntry[]): ZoroState {
   return { ...state, messages: [...state.messages, ...entries].slice(-MAX_MESSAGES) };
+}
+
+/** Adds a message the user just sent (typed or spoken) plus the empty reply that will stream in. */
+function withSent(state: ZoroState, entry: ChatEntry): ZoroState {
+  return {
+    ...withMessages(state, entry, {
+      id: replyId(entry.id),
+      role: "zoro",
+      kind: "message",
+      text: "",
+      at: entry.at,
+      status: "streaming",
+      seq: 0,
+    }),
+    activeTurn: state.activeTurn ?? entry.id,
+  };
 }
 
 /** Applies `change` to the reply entry for `turnId`, creating it first if this window missed chat.sent. */
@@ -114,17 +136,17 @@ export function reducer(state: ZoroState, action: Action): ZoroState {
     case "settings":
       return { ...state, settings: action.settings };
     case "chat.sent":
+      return withSent(state, action.entry);
+    case "voice.dismiss":
+      return { ...state, voice: { ...state.voice, error: null, failure: null, notice: null } };
+    case "voice.loaded":
       return {
-        ...withMessages(state, action.entry, {
-          id: replyId(action.entry.id),
-          role: "zoro",
-          kind: "message",
-          text: "",
-          at: action.entry.at,
-          status: "streaming",
-          seq: 0,
-        }),
-        activeTurn: state.activeTurn ?? action.entry.id,
+        ...state,
+        voice: {
+          ...state.voice,
+          engines: action.engines ?? state.voice.engines,
+          devices: action.devices ?? state.voice.devices,
+        },
       };
     case "conversation.new":
       return state.activeTurn ? state : { ...state, messages: [], conversationId: null };
@@ -140,7 +162,12 @@ export function reducer(state: ZoroState, action: Action): ZoroState {
 function applyServerEvent(state: ZoroState, event: ServerEvent): ZoroState {
   switch (event.type) {
     case "hello": {
-      let next: ZoroState = { ...state, version: event.data.version, assistant: event.data.state };
+      let next: ZoroState = {
+        ...state,
+        version: event.data.version,
+        assistant: event.data.state,
+        voice: resetVoice(state.voice, event.data.voice ?? null),
+      };
       if (!event.data.busy && next.activeTurn) {
         // Reconnected after the turn ended while we were away: stop showing it as live.
         next = updateReply({ ...next, activeTurn: null }, next.activeTurn, (e) =>
@@ -200,5 +227,25 @@ function applyServerEvent(state: ZoroState, event: ServerEvent): ZoroState {
       return { ...state, error: event.data.message };
     case "pong":
       return state;
+    default:
+      return applyVoice(state, event);
   }
+}
+
+function applyVoice(state: ZoroState, event: VoiceEvent): ZoroState {
+  let next: ZoroState = { ...state, voice: applyVoiceEvent(state.voice, event) };
+  if (event.type === "voice.settings") {
+    next = { ...next, settings: event.data.settings };
+  } else if (event.type === "voice.transcription.completed" && event.data.submitted && event.data.turn_id) {
+    // A spoken message becomes a normal chat message, then the usual chat.* stream fills in the reply.
+    next = withSent(next, {
+      id: event.data.turn_id,
+      role: "user",
+      kind: "message",
+      text: event.data.text,
+      at: Date.now(),
+      source: "voice",
+    });
+  }
+  return next;
 }

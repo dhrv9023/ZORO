@@ -1,10 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 import { getAutostart, setAutostart } from "../lib/platform";
-import type { AiApi } from "../lib/backend";
+import type { AiApi, VoiceApi } from "../lib/backend";
 import { ASSISTANT_STATES, type AssistantState, type Language, type SettingsPatch, type UserSettings } from "../lib/types";
 import { AiSettings } from "./AiSettings";
 import { STATE_LABELS } from "./Reactor";
+import { Group, Toggle } from "./settingsParts";
+import { VoiceSettings, type VoiceSettingsActions } from "./VoiceSettings";
+import type { VoiceView } from "../lib/voiceState";
 
 const LANGUAGES: { value: Language; label: string }[] = [
   { value: "auto", label: "Automatic (match my language)" },
@@ -13,52 +16,25 @@ const LANGUAGES: { value: Language; label: string }[] = [
   { value: "hinglish", label: "Hinglish" },
 ];
 
-interface ToggleProps {
-  label: string;
-  hint?: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange(value: boolean): void;
-}
-
-function Toggle({ label, hint, checked, disabled, onChange }: ToggleProps) {
-  return (
-    <label className="setting-row">
-      <span>
-        <span className="setting-label">{label}</span>
-        {hint ? <span className="setting-hint">{hint}</span> : null}
-      </span>
-      <input
-        type="checkbox"
-        role="switch"
-        className="switch"
-        checked={checked}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-    </label>
-  );
-}
-
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <fieldset className="setting-group">
-      <legend>{title}</legend>
-      {children}
-    </fieldset>
-  );
-}
-
 interface SettingsPanelProps {
   settings: UserSettings | null;
   preview: AssistantState | null;
   onPreview(state: AssistantState | null): void;
   onChange(patch: SettingsPatch): Promise<void>;
-  api?: AiApi | null;
+  api?: (AiApi & Partial<VoiceApi>) | null;
+  voice?: { view: VoiceView; actions: VoiceSettingsActions } | null;
   onClose(): void;
 }
 
-export function SettingsPanel({ settings, preview, onPreview, onChange, onClose, api = null }: SettingsPanelProps) {
+export function SettingsPanel({
+  settings,
+  preview,
+  onPreview,
+  onChange,
+  onClose,
+  api = null,
+  voice = null,
+}: SettingsPanelProps) {
   const [autostart, setAutostartState] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -148,20 +124,19 @@ export function SettingsPanel({ settings, preview, onPreview, onChange, onClose,
               <p className="setting-hint">AI settings load once the backend is connected.</p>
             )}
 
-            <Group title="Voice · Phase 3">
-              <Toggle
-                label="Microphone enabled"
-                hint="Saved now; used once the voice engine ships"
-                checked={settings.microphone_enabled}
-                onChange={(v) => apply({ microphone_enabled: v })}
+            {voice && api && hasVoiceApi(api) ? (
+              <VoiceSettings
+                settings={settings}
+                api={api}
+                view={voice.view}
+                onChange={apply}
+                actions={voice.actions}
               />
-              <Toggle
-                label="Listen for “Hey Zoro” at startup"
-                hint="Saved now; used once the voice engine ships"
-                checked={settings.wake_word_on_startup}
-                onChange={(v) => apply({ wake_word_on_startup: v })}
-              />
-            </Group>
+            ) : (
+              <Group title="Voice">
+                <p className="setting-hint">Voice settings load once the backend is connected.</p>
+              </Group>
+            )}
 
             <Group title="Appearance">
               <Toggle
@@ -195,4 +170,8 @@ export function SettingsPanel({ settings, preview, onPreview, onChange, onClose,
       </aside>
     </div>
   );
+}
+
+function hasVoiceApi(api: AiApi & Partial<VoiceApi>): api is AiApi & VoiceApi {
+  return typeof api.voiceStatus === "function" && typeof api.voiceDevices === "function";
 }

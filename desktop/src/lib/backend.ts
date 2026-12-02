@@ -2,6 +2,8 @@ import { backendStatus } from "./platform";
 import type {
   CloudProviderId,
   ConversationSummary,
+  DeviceList,
+  EngineStatus,
   KeyStatus,
   Memory,
   ModelView,
@@ -9,11 +11,14 @@ import type {
   ProviderPrefs,
   ProviderView,
   SettingsPatch,
+  SttModelSize,
   StatusResponse,
   StoredMessage,
   SystemMetrics,
   UsageView,
   UserSettings,
+  VoiceInfo,
+  VoiceStatusResponse,
 } from "./types";
 
 export interface BackendInfo {
@@ -170,6 +175,28 @@ export class ApiClient {
   usage(): Promise<UsageView> {
     return this.request("GET", "/api/ai/usage");
   }
+
+  // voice
+  voiceStatus(): Promise<VoiceStatusResponse> {
+    return this.request("GET", "/api/voice/status");
+  }
+
+  voiceDevices(): Promise<DeviceList> {
+    return this.request("GET", "/api/voice/devices");
+  }
+
+  voiceVoices(): Promise<{ engine: string; status: EngineStatus; voices: VoiceInfo[] }> {
+    return this.request("GET", "/api/voice/voices");
+  }
+
+  /** The caller must have shown the size and asked the user first: this is the consent. */
+  downloadSttModel(model: SttModelSize): Promise<{ started: boolean; model: SttModelSize }> {
+    return this.request("POST", "/api/voice/models/stt/download", { model, accept: true });
+  }
+
+  speakTest(text?: string): Promise<{ started: boolean }> {
+    return this.request("POST", "/api/voice/speak-test", text ? { text } : {});
+  }
 }
 
 /** The subset of the API the AI settings screens use (lets tests pass a fake). */
@@ -186,4 +213,10 @@ export type AiApi = Pick<
   | "usage"
   | "memories"
   | "deleteMemory"
+>;
+
+/** The subset of the API the voice settings screen uses (lets tests pass a fake). */
+export type VoiceApi = Pick<
+  ApiClient,
+  "voiceStatus" | "voiceDevices" | "voiceVoices" | "downloadSttModel" | "speakTest"
 >;

@@ -52,14 +52,18 @@ const bars = Array.from({ length: WAVE_BARS }, (_, i) => i);
 
 interface ReactorProps {
   state: AssistantState;
-  /** Live audio level 0..1, drives listening/speaking intensity once voice exists. */
+  /** Live audio level 0..1: the microphone while listening, the speaker while speaking. */
   level?: number;
+  /** A brief flash after ZORO was interrupted. */
+  flash?: boolean;
+  /** Waiting for the wake phrase (a calm, distinct idle). */
+  wake?: boolean;
 }
 
-export function Reactor({ state, level = 0 }: ReactorProps) {
+export function Reactor({ state, level = 0, flash = false, wake = false }: ReactorProps) {
   const style = { "--level": Math.min(1, Math.max(0, level)) } as CSSProperties;
   return (
-    <div className="reactor" data-state={state} style={style} role="img" aria-label={`ZORO: ${STATE_LABELS[state]}`}>
+    <div className="reactor" data-state={state} data-flash={flash} data-wake={wake} style={style} role="img" aria-label={`ZORO: ${STATE_LABELS[state]}`}>
       <svg viewBox="-220 -220 440 440" aria-hidden="true">
         <defs>
           <radialGradient id="reactor-core-fill">

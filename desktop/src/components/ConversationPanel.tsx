@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 
 import { formatRelativeTime } from "../lib/format";
 import type { ChatEntry, ChatRoute, ConversationSummary } from "../lib/types";
+import { VoiceButton, VoiceDock, type VoiceControls } from "./VoiceDock";
 
 const TOOL_LABELS: Record<string, string> = {
   get_system_status: "Checked system status",
@@ -36,6 +37,7 @@ function Entry({ entry }: { entry: ChatEntry }) {
     <li className="message" data-role={entry.role} data-kind={entry.kind} data-status={entry.status}>
       <span className="message-who">
         {entry.role === "user" ? "You" : "ZORO"}
+        {entry.source === "voice" ? <span className="badge" data-kind="voice">Voice</span> : null}
         {entry.route ? <RouteBadges route={entry.route} /> : null}
       </span>
       {entry.tools?.length ? (
@@ -121,9 +123,19 @@ interface ConversationPanelProps {
   onCancel?(): void;
   onNew?(): void;
   history?: HistoryProps;
+  voice?: VoiceControls;
 }
 
-export function ConversationPanel({ messages, online, busy = false, onSend, onCancel, onNew, history }: ConversationPanelProps) {
+export function ConversationPanel({
+  messages,
+  online,
+  busy = false,
+  onSend,
+  onCancel,
+  onNew,
+  history,
+  voice,
+}: ConversationPanelProps) {
   const [draft, setDraft] = useState("");
   const [showHistory, setShowHistory] = useState(false);
   const listRef = useRef<HTMLOListElement>(null);
@@ -177,12 +189,14 @@ export function ConversationPanel({ messages, online, busy = false, onSend, onCa
       ) : (
         <ol className="messages" ref={listRef} aria-live="polite">
           {messages.length === 0 ? (
-            <li className="empty">Ask anything in English, हिन्दी or Hinglish. Voice input arrives in Phase 3.</li>
+            <li className="empty">Ask anything in English, हिन्दी or Hinglish. Type, or turn on voice in Settings.</li>
           ) : (
             messages.map((m) => <Entry key={m.id} entry={m} />)
           )}
         </ol>
       )}
+
+      {voice ? <VoiceDock controls={voice} /> : null}
 
       <form className="composer" onSubmit={submit}>
         <textarea
@@ -196,18 +210,22 @@ export function ConversationPanel({ messages, online, busy = false, onSend, onCa
           disabled={!online}
         />
         <div className="composer-actions">
-          <button
-            type="button"
-            className="icon-button"
-            disabled
-            title="Voice input arrives in Phase 3"
-            aria-label="Voice input (available in Phase 3)"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="9" y="3" width="6" height="11" rx="3" />
-              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-            </svg>
-          </button>
+          {voice ? (
+            <VoiceButton controls={voice} online={online} />
+          ) : (
+            <button
+              type="button"
+              className="icon-button"
+              disabled
+              title="Voice is not available"
+              aria-label="Voice input (not available)"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+              </svg>
+            </button>
+          )}
           {busy && onCancel ? (
             <button type="button" className="send-button stop" onClick={onCancel}>
               Stop

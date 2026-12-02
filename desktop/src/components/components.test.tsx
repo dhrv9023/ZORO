@@ -41,7 +41,7 @@ describe("ConversationPanel", () => {
     expect(box).toHaveValue("hello");
   });
 
-  it("disables input while offline and voice until Phase 3", () => {
+  it("disables typing while offline and shows the microphone as unavailable without voice", () => {
     render(<ConversationPanel messages={[]} online={false} onSend={() => true} />);
     expect(screen.getByLabelText("Message ZORO")).toBeDisabled();
     expect(screen.getByRole("button", { name: /Voice input/ })).toBeDisabled();

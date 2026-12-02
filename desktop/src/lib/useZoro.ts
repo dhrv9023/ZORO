@@ -3,7 +3,7 @@ import { useCallback, useEffect, useReducer, useRef } from "react";
 import { ApiClient, waitForBackend, type BackendInfo } from "./backend";
 import { refreshBackend } from "./platform";
 import { initialState, reducer, type ZoroState } from "./store";
-import type { ConversationSummary, ServerEvent, SettingsPatch } from "./types";
+import type { ConversationSummary, ServerEvent, SettingsPatch, VoiceMode } from "./types";
 
 const STATUS_POLL_MS = 15_000;
 const MAX_RECONNECT_DELAY_MS = 5_000;
@@ -19,6 +19,16 @@ export interface Zoro extends ZoroState {
   listConversations(): Promise<ConversationSummary[]>;
   deleteConversation(id: string): Promise<void>;
   updateSettings(patch: SettingsPatch): Promise<void>;
+  // voice: these send commands; the backend's `voice.*` events are the only source of truth
+  voiceStart(): void;
+  voiceStop(): void;
+  voiceCancel(): void;
+  voiceInterrupt(): void;
+  voiceRetry(): void;
+  voiceConfirm(transcriptId: string): void;
+  voiceSetMode(mode: VoiceMode, active: boolean): void;
+  voiceDismiss(): void;
+  refreshVoice(): Promise<void>;
   /** The REST client once connected (keys and settings screens use it directly). */
   api: ApiClient | null;
 }
@@ -44,6 +54,12 @@ export function useZoro(): Zoro {
         if (!cancelled) dispatch({ type: "components", components: status.components });
       } catch {
         // Connection state is tracked by the WebSocket; a failed poll is not fatal.
+      }
+      try {
+        const voice = await api.voiceStatus();
+        if (!cancelled) dispatch({ type: "voice.loaded", engines: voice.engines });
+      } catch {
+        // Voice is optional; text chat does not depend on it.
       }
     };
 
@@ -142,6 +158,47 @@ export function useZoro(): Zoro {
     }
   }, []);
 
+  const sendVoice = useCallback((type: string, data: Record<string, unknown> = {}) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, data }));
+  }, []);
+
+  const voiceStart = useCallback(
+    () => sendVoice("voice.start", { conversation_id: stateRef.current.conversationId }),
+    [sendVoice],
+  );
+  const voiceStop = useCallback(() => sendVoice("voice.stop"), [sendVoice]);
+  const voiceCancel = useCallback(() => sendVoice("voice.cancel"), [sendVoice]);
+  const voiceInterrupt = useCallback(() => sendVoice("voice.interrupt"), [sendVoice]);
+  const voiceRetry = useCallback(() => sendVoice("voice.retry"), [sendVoice]);
+  const voiceConfirm = useCallback(
+    (transcript_id: string) => sendVoice("voice.confirm", { transcript_id }),
+    [sendVoice],
+  );
+  const voiceSetMode = useCallback(
+    (mode: VoiceMode, active: boolean) =>
+      sendVoice("voice.mode.set", { mode, active, conversation_id: stateRef.current.conversationId }),
+    [sendVoice],
+  );
+  const voiceDismiss = useCallback(() => dispatch({ type: "voice.dismiss" }), []);
+
+  const refreshVoice = useCallback(async () => {
+    const api = apiRef.current;
+    if (!api) return;
+    const [status, devices] = await Promise.allSettled([api.voiceStatus(), api.voiceDevices()]);
+    dispatch({
+      type: "voice.loaded",
+      engines: status.status === "fulfilled" ? status.value.engines : undefined,
+      devices: devices.status === "fulfilled" ? devices.value : undefined,
+    });
+  }, []);
+
+  // Voice follows the conversation the window is showing, including "New chat".
+  const conversationId = state.conversationId;
+  useEffect(() => {
+    if (state.connection === "online") sendVoice("voice.context", { conversation_id: conversationId });
+  }, [conversationId, state.connection, sendVoice]);
+
   const requireApi = () => {
     const api = apiRef.current;
     if (!api) throw new Error("Backend not connected");
@@ -175,6 +232,15 @@ export function useZoro(): Zoro {
     listConversations,
     deleteConversation,
     updateSettings,
+    voiceStart,
+    voiceStop,
+    voiceCancel,
+    voiceInterrupt,
+    voiceRetry,
+    voiceConfirm,
+    voiceSetMode,
+    voiceDismiss,
+    refreshVoice,
     api: apiRef.current,
   };
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { Connection } from "../lib/store";
+import "./voice.css";
 
 const CONNECTION_LABEL: Record<Connection, string> = {
   connecting: "Linking",
@@ -21,10 +22,12 @@ function useClock(): Date {
 interface TopBarProps {
   connection: Connection;
   version: string | null;
+  /** True while the microphone is actually open. */
+  micActive?: boolean;
   onOpenSettings(): void;
 }
 
-export function TopBar({ connection, version, onOpenSettings }: TopBarProps) {
+export function TopBar({ connection, version, micActive = false, onOpenSettings }: TopBarProps) {
   const now = useClock();
   const time = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const seconds = String(now.getSeconds()).padStart(2, "0");
@@ -46,6 +49,12 @@ export function TopBar({ connection, version, onOpenSettings }: TopBarProps) {
       </div>
 
       <div className="topbar-right">
+        {micActive ? (
+          <span className="mic-pill" role="status" aria-label="Microphone is on">
+            <span className="dot" />
+            Mic live
+          </span>
+        ) : null}
         <span className="link-pill" data-connection={connection}>
           <span className="dot" />
           {CONNECTION_LABEL[connection]}

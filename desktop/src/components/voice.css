@@ -1,0 +1,110 @@
+/* ---------- Voice dock (above the composer) ---------- */
+
+.voice-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: rgba(63, 212, 255, 0.05);
+  animation: fade-in 200ms ease;
+}
+
+.voice-dock[data-state="recording"],
+.voice-dock[data-state="listening"] { border-color: var(--accent); }
+.voice-dock[data-state="speaking"] { border-color: var(--accent-deep); }
+.voice-dock[data-state="error"] { border-color: var(--err); }
+
+.voice-line { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-height: 28px; }
+.voice-status { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.voice-timer { font-variant-numeric: tabular-nums; color: var(--accent); }
+.voice-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+
+/* The microphone indicator: shown whenever the microphone is actually open. */
+.mic-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--err);
+  border-radius: 999px;
+  color: var(--err);
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.mic-live .dot { background: var(--err); box-shadow: 0 0 8px var(--err); animation: blink 1.2s steps(1) infinite; }
+
+.wave { display: flex; align-items: center; gap: 2px; height: 28px; flex: 1; min-width: 80px; max-width: 220px; }
+.wave span {
+  flex: 1;
+  min-height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  opacity: 0.85;
+  transition: height 80ms linear;
+}
+
+.voice-pending p,
+.voice-problem p,
+.voice-notice p { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.voice-pending, .voice-problem, .voice-notice { display: flex; flex-direction: column; gap: 6px; }
+.voice-problem[data-severity="error"] p:first-child { color: var(--err); }
+.voice-notice { flex-direction: row; align-items: center; justify-content: space-between; }
+
+.mic-button[data-state="recording"],
+.mic-button[data-state="listening"] { border-color: var(--err); color: var(--err); animation: blink 1.4s steps(2) infinite; }
+.mic-button[data-state="speaking"],
+.mic-button[data-state="thinking"] { border-color: var(--accent-deep); }
+
+/* Top bar: a second, always-visible microphone indicator. */
+.mic-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--err);
+  border-radius: 999px;
+  color: var(--err);
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.mic-pill .dot { background: var(--err); box-shadow: 0 0 8px var(--err); }
+
+/* ---------- Voice settings ---------- */
+
+.slider { display: inline-flex; align-items: center; gap: 8px; }
+.slider input[type="range"] { width: 150px; accent-color: var(--accent); }
+.slider output { min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-dim); }
+.shortcut-input, .path-input {
+  width: 190px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: rgba(3, 6, 13, 0.6);
+  font-size: 12px;
+  user-select: text;
+}
+.path-input { width: 230px; }
+.shortcut-input { cursor: pointer; text-align: center; font-family: var(--font-display); letter-spacing: 0.08em; }
+.voice-engine { display: flex; flex-direction: column; margin-top: 8px; }
+.voice-engine[data-status="ok"] .setting-label strong { color: var(--ok); }
+.voice-engine[data-status="degraded"] .setting-label strong,
+.voice-engine[data-status="not_configured"] .setting-label strong,
+.voice-engine[data-status="model_missing"] .setting-label strong { color: var(--warn); }
+.voice-engine[data-status="unavailable"] .setting-label strong { color: var(--err); }
+.voice-model { margin: 4px 0 8px; display: flex; flex-direction: column; gap: 6px; }
+.voice-consent {
+  padding: 8px 10px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.voice-consent p { margin: 0; font-size: 13px; }

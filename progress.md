@@ -29,6 +29,7 @@ Piper or openWakeWord, which only the Victus can verify.
 | 3.4 Text-to-speech (Piper), sentence chunking, voice choice, interruptible playback | ✅ written | ✅ `test_voice_tts.py` | ✅ passed (fake `piper`, fake speaker) |
 | 3.5 VoiceManager on the real orchestrator; PTT, continuous, barge-in, confirm/retry; WS + REST | ✅ written | ✅ `test_voice_manager.py` | ✅ passed (fakes, real orchestrator + DB) |
 | 3.6 Wake word: openWakeWord adapter, detection gate, wake session, manual activation, opt-in barge-in, voice CLI | ✅ written, **no model** | ✅ `test_voice_wakeword.py`, `test_voice_cli.py` | ✅ passed (fake engine; **the real "Hey Zoro" path is NOT verified**) |
+| 3.7 Frontend: voice dock, mic button, waveform, reactor states, voice settings, shortcuts | ✅ written | ✅ 90 new Vitest tests (`voiceState`, `shortcuts`, `voice.test.tsx`) | ✅ typecheck, vitest and `vite build` passed (jsdom; **not seen in a real window**) |
 
 ### Execution log (office laptop, scratch venv, fakes only)
 
@@ -118,6 +119,24 @@ Piper or openWakeWord, which only the Victus can verify.
 - Wake-word processing is local; no audio leaves the PC.
 - `python -m zoro voice status|devices|voices|mic-test|speak-test|stt-test|download-stt|setup-wakeword`
   exist so each piece can be checked on the Victus without the UI.
+
+### 3.7 notes
+
+- The UI only mirrors the backend. The reactor, the mic button and the dock are driven by `voice.state`,
+  `voice.level` and the other `voice.*` events; there are no frontend-only voice states. A reconnect
+  replaces the voice state with the one in `hello` and drops stale recording/transcription state.
+- Reactor: recording and listening use the existing listening look, with the live level driving its glow;
+  transcribing and thinking use the thinking look; speaking uses the wave ring scaled by the speaker level;
+  interruption flashes briefly; waiting for the wake phrase shows a calm dashed ring; errors use the error look.
+- A spoken message appears in the conversation like a typed one (with a "Voice" badge) and its reply streams in normally.
+- Settings (Settings → Voice) cover every control in the brief and save through the existing
+  `PATCH /api/settings`. Model sizes and memory needs are shown as estimates; the size on disk, the device
+  speech recognition actually runs on, the GPU-fallback reason and every timing are measured values.
+- A model is only downloaded after an explicit "Download now" in a dialog that states size, memory and device.
+- Shortcuts are **in-window** (they work while ZORO has focus): tap to start or stop, hold to talk, Esc cancels or
+  silences. A system-wide hotkey would need a Tauri plugin and is not part of this phase.
+- Not done: a visual check in the real window. These tests render with jsdom only. Layout, the reactor
+  animation and the waveform need an eye on the Victus.
 
 ## Phase 2 — AI brain
 

@@ -71,7 +71,41 @@ export interface UserSettings {
   pinned_provider: ProviderId | null;
   pinned_model: string | null;
   history_retention_days: number;
+
+  // Phase 3: voice. `microphone_enabled` is the master switch and the explicit consent to listen.
+  voice_mode: VoiceMode;
+  voice_input_device: string | null;
+  voice_output_device: string | null;
+  voice_ptt_shortcut: string;
+  voice_language: VoiceLanguage;
+  voice_stt_model: SttModelSize;
+  voice_stt_device: SttDevice;
+  voice_stt_compute: SttCompute;
+  voice_stt_quality: SttQuality;
+  voice_capture_rate: 16000 | 32000 | 48000;
+  voice_silence_ms: number;
+  voice_max_record_s: number;
+  voice_vad_sensitivity: "low" | "medium" | "high";
+  voice_conversation_timeout_s: number;
+  voice_barge_in: boolean;
+  voice_auto_send: boolean;
+  voice_speak_typed: boolean;
+  voice_tts_engine: string;
+  voice_tts_voice: string | null;
+  voice_hinglish_voice: "english" | "hindi";
+  voice_tts_speed: number;
+  voice_volume: number;
+  voice_wake_model_path: string | null;
+  voice_wake_sensitivity: number;
+  voice_wake_cooldown_s: number;
 }
+
+export type VoiceMode = "push_to_talk" | "continuous" | "wake_word";
+export type VoiceLanguage = "inherit" | "auto" | "en" | "hi" | "hinglish";
+export type SttModelSize = "tiny" | "base" | "small" | "medium";
+export type SttDevice = "auto" | "cpu" | "cuda";
+export type SttCompute = "auto" | "int8" | "int8_float16" | "float16";
+export type SttQuality = "fast" | "balanced" | "accurate";
 
 /** Fields the user can change through PATCH /api/settings (cloud_consent_at is internal). */
 export type SettingsPatch = Partial<Omit<UserSettings, "cloud_consent_at">>;
@@ -96,7 +130,10 @@ export interface ChatUsage {
 }
 
 export type ServerEvent =
-  | { type: "hello"; data: { version: string; state: StateInfo; metrics: SystemMetrics | null; busy?: boolean } }
+  | {
+      type: "hello";
+      data: { version: string; state: StateInfo; metrics: SystemMetrics | null; busy?: boolean; voice?: VoiceSnapshot | null };
+    }
   | { type: "state"; data: StateInfo }
   | { type: "system.metrics"; data: SystemMetrics }
   | { type: "chat.start"; data: { id: string; conversation_id: string; language: string; tier: string } }
@@ -112,7 +149,8 @@ export type ServerEvent =
       data: { id: string; conversation_id?: string; code: string; message: string; partial: boolean };
     }
   | { type: "pong" }
-  | { type: "error"; data: { message: string } };
+  | { type: "error"; data: { message: string } }
+  | VoiceEvent;
 
 export interface ChatTool {
   call_id: string;
@@ -131,6 +169,8 @@ export interface ChatEntry {
   route?: ChatRoute;
   tools?: ChatTool[];
   usage?: ChatUsage;
+  /** Set on messages that were spoken rather than typed. */
+  source?: "voice";
 }
 
 // --- REST shapes ------------------------------------------------------------------------
@@ -218,3 +258,160 @@ export interface Memory {
   updated_at: string;
   last_used_at: string | null;
 }
+
+// --- Voice (Phase 3) -----------------------------------------------------------------------
+
+export const VOICE_STATES = [
+  "disabled",
+  "idle",
+  "wake_word_listening",
+  "listening",
+  "recording",
+  "transcribing",
+  "thinking",
+  "speaking",
+  "interrupted",
+  "error",
+] as const;
+
+export type VoiceState = (typeof VOICE_STATES)[number];
+
+/** What the backend says the voice subsystem is doing. The UI never invents voice states. */
+export interface VoiceSnapshot {
+  state: VoiceState;
+  detail: string | null;
+  mic_active: boolean;
+  enabled: boolean;
+  mode: VoiceMode;
+  session_active: boolean;
+}
+
+export interface AudioDevice {
+  index: number;
+  name: string;
+  kind: "input" | "output";
+  host_api: string;
+  channels: number;
+  default_sample_rate: number;
+  is_default: boolean;
+}
+
+export interface DeviceList {
+  inputs: AudioDevice[];
+  outputs: AudioDevice[];
+  selected_input: string | null;
+  selected_output: string | null;
+  error: string | null;
+  hint: string | null;
+}
+
+export type EngineState = "ok" | "degraded" | "unavailable" | "not_configured" | "model_missing";
+
+export interface EngineStatus {
+  engine: string;
+  status: EngineState;
+  detail: string;
+  hint: string | null;
+  info: Record<string, unknown>;
+}
+
+export interface VoiceEngines {
+  stt: EngineStatus;
+  tts: EngineStatus;
+  wake: EngineStatus;
+}
+
+export interface VoiceInfo {
+  id: string;
+  name: string;
+  language: string;
+  language_code: string;
+  quality: string | null;
+  sample_rate: number;
+  engine: string;
+}
+
+export interface SttModelStatus {
+  size: SttModelSize;
+  repo: string;
+  downloaded: boolean;
+  installed_mb: number | null;
+  approx_download_mb: number;
+  approx_vram_mb: number;
+  approx_ram_mb: number;
+  note: string;
+  selected: boolean;
+}
+
+export interface VoiceTiming {
+  turn_id: string | null;
+  capture_ms: number | null;
+  transcribe_ms: number | null;
+  ai_first_token_ms: number | null;
+  ai_total_ms: number | null;
+  tts_first_audio_ms: number | null;
+  tts_total_ms: number | null;
+  playback_ms: number | null;
+}
+
+export interface VoiceStatusResponse extends VoiceSnapshot {
+  engines: VoiceEngines;
+  downloading: SttModelSize | null;
+  last_timing: VoiceTiming | null;
+  pending_transcript: { id: string; text: string } | null;
+  models: SttModelStatus[];
+}
+
+export interface VoiceErrorInfo {
+  code: string;
+  message: string;
+  hint: string | null;
+  recoverable: boolean;
+}
+
+export interface ModelProgress {
+  model: SttModelSize;
+  status: "downloading" | "done" | "failed";
+  bytes: number | null;
+  approx_total: number;
+  message?: string;
+  hint?: string | null;
+}
+
+export type VoiceEvent =
+  | { type: "voice.state"; data: VoiceSnapshot & { previous: VoiceState } }
+  | { type: "voice.level"; data: { level: number; source: "mic" | "speaker" } }
+  | { type: "voice.devices"; data: DeviceList }
+  | { type: "voice.engine.status"; data: VoiceEngines }
+  | { type: "voice.settings"; data: { settings: UserSettings } }
+  | { type: "voice.session"; data: { active: boolean; mode: VoiceMode; reason: string | null } }
+  | { type: "voice.recording.started"; data: { id: string; max_s: number } }
+  | { type: "voice.recording.stopped"; data: { id: string; duration_s: number; reason: string } }
+  | { type: "voice.transcription.started"; data: { id: string } }
+  | { type: "voice.transcription.partial"; data: { id: string; text: string } }
+  | {
+      type: "voice.transcription.completed";
+      data: {
+        id: string;
+        text: string;
+        language: string | null;
+        low_confidence: boolean;
+        needs_confirmation: boolean;
+        submitted: boolean;
+        turn_id: string | null;
+        device: string | null;
+        model: string | null;
+        fallback_reason: string | null;
+      };
+    }
+  | { type: "voice.transcription.failed"; data: { id: string; code: string; message: string; hint: string | null } }
+  | { type: "voice.transcription.discarded"; data: { id: string } }
+  | { type: "voice.speech.started"; data: { turn_id: string; voice: string; language: string } }
+  | { type: "voice.speech.finished"; data: { turn_id: string } }
+  | { type: "voice.speech.interrupted"; data: { turn_id: string; reason: string } }
+  | { type: "voice.wakeword.detected"; data: { score: number | null; manual: boolean; during: string } }
+  | { type: "voice.wakeword.timeout"; data: { false_activations: number } }
+  | { type: "voice.notice"; data: { code: string; message: string } }
+  | { type: "voice.error"; data: VoiceErrorInfo }
+  | { type: "voice.timing"; data: VoiceTiming }
+  | { type: "voice.model.progress"; data: ModelProgress };

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AiApi } from "../lib/backend";
 import type { ProviderView, UserSettings } from "../lib/types";
 import { AiSettings, ProviderCard } from "./AiSettings";
+import { defaultSettings } from "../test/fixtures";
 import { ConversationPanel } from "./ConversationPanel";
 
 const SECRET = "gsk_supersecretkey_1234567890";
@@ -46,12 +47,7 @@ function fakeApi(): AiApi & Record<string, ReturnType<typeof vi.fn>> {
   } as unknown as AiApi & Record<string, ReturnType<typeof vi.fn>>;
 }
 
-const SETTINGS: UserSettings = {
-  language: "auto", start_minimised: false, wake_word_on_startup: false, microphone_enabled: false, reduce_motion: false,
-  ai_mode: "local_only", cloud_consent_at: null, allow_paid: false, monthly_budget_usd: 5, local_model: "qwen2.5:3b",
-  fast_order: ["groq", "gemini", "claude"], deep_order: ["gemini", "openrouter", "claude"],
-  pinned_provider: null, pinned_model: null, history_retention_days: 90,
-};
+const SETTINGS: UserSettings = defaultSettings();
 
 describe("ConversationPanel (Phase 2)", () => {
   it("shows where a reply came from and the tools used", () => {

@@ -175,3 +175,14 @@
     animation-iteration-count: 1 !important;
   }
 }
+
+/* Voice: a quick flash when ZORO is interrupted, and a calm ring while waiting for the wake phrase. */
+.reactor[data-flash="true"] { animation: r-flash 600ms ease-out; }
+.reactor[data-wake="true"] .r-ring { opacity: 0.55; stroke-dasharray: 4 6; animation: r-spin 90s linear infinite; }
+.reactor[data-state="speaking"] .r-wave { transform: scale(calc(0.9 + var(--level) * 0.25)); transition: transform 90ms linear; }
+.reactor[data-state="listening"] .r-ticks { opacity: calc(0.6 + var(--level) * 0.4); }
+
+@keyframes r-flash {
+  0% { filter: brightness(2.2); }
+  100% { filter: brightness(1); }
+}
