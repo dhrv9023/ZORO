@@ -31,6 +31,12 @@ All notable changes to ZORO are documented here. Format: [Keep a Changelog](http
 - Tool registry: typed arguments, strict JSON schemas, a risk gate that accepts only `routine` tools in Phase 2, per-tool timeouts, and audit logging that records names only.
 - Tools: `get_system_status`, `get_datetime`, `remember`, `search_memory`, `list_recent_conversations`.
 
+### Added (2.5)
+- Language detection for English, Hindi and Hinglish; a cacheable system prompt and a per-turn context block; a token-budgeted history window.
+- Router: `local_only`, `auto`, `cloud_preferred` and `pinned` modes, with consent and enable gating. Unknown prices are blocked, and paid models are used only as the first choice, never as a fallback.
+- Budget guard: a worst-case check before every request and tool round, with actual cost recorded afterwards.
+- Orchestrator: one turn at a time, first-chunk/gap/turn timeouts, fallback only before any output, up to 4 tool rounds, cancellation, ~50 ms text batching, and `chat.*` events.
+
 ### Changed (2.1)
 - Event bus: events can be non-droppable. A window that overflows on them is disconnected rather than silently losing data.
 - `state` events are non-droppable.

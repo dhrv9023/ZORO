@@ -1,6 +1,6 @@
 # ZORO — Progress
 
-_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.4 written)_
+_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.5 written)_
 
 ## How to read this file
 
@@ -22,7 +22,7 @@ separate states:
 | 2.2 Provider layer (Ollama, Groq/OpenRouter/custom, Gemini, Claude, fake) | ✅ written | ✅ 20 new (`test_providers.py`) | ⏳ not run |
 | 2.3 Conversation + memory storage, usage ledger, retention | ✅ written | ✅ 10 new functions / 20 cases (`test_storage.py`) | ⏳ not run |
 | 2.4 Tool registry + Phase 2 tools | ✅ written | ✅ 6 new (`test_tools.py`) | ⏳ not run |
-| 2.5 Context builder, language detection, router, budget guard, orchestrator | ⏳ | ⏳ | ⏳ |
+| 2.5 Context builder, language detection, router, budget guard, orchestrator | ✅ written | ✅ 12 new functions / 18 cases (`test_orchestrator.py`) | ⏳ not run |
 | 2.6 REST + WebSocket streaming protocol | ⏳ | ⏳ | ⏳ |
 | 2.7 Frontend: streaming chat, AI settings, consent, memories | ⏳ | ⏳ | ⏳ |
 | 2.8 Docs, `verify.ps1 -Live`, live provider tests | ⏳ | ⏳ | ⏳ |
@@ -122,6 +122,42 @@ separate states:
   - `search_memory`: updates each memory's `last_used_at`.
   - `list_recent_conversations`: leaves out the current conversation.
 - There is no shell, Python, file-write or computer-control tool.
+
+### 2.5 details
+
+- **Language** (`language.py`):
+  - At least 30% Devanagari characters means Hindi.
+  - Roman Hindi (Hinglish) is detected from two lists of Hindi words:
+    - Strong words such as "kya" or "nahi": one is enough in a short message.
+    - Weak words such as "se" or "ko": these count only toward a ratio.
+  - Ambiguous words such as "main" are ignored.
+  - A fixed language in Settings overrides detection.
+- **Prompt** (`prompts.py`):
+  - The system prompt never changes, so providers can cache it.
+  - It lists what ZORO can and can't do yet, so ZORO doesn't claim actions it can't perform.
+  - A context block added to each turn carries the local time, reply language, which model is answering, and up to 5 relevant memories.
+- **History window**: about 4K tokens for the local model (8K context) and 24K for cloud models. Turns are newest-first within that budget, start with a user turn, and consecutive turns from the same speaker are merged.
+- **Tier**: a message is "deep" when it has 400 or more characters or uses words like explain, analyse, plan, code, samjhao or "detail mein". Otherwise it's "fast".
+- **Router** (`router.py`), by mode:
+  - `local_only`: Ollama only.
+  - `auto`: fast goes local, then cloud; deep goes cloud, then local.
+  - `cloud_preferred`: cloud, then local.
+  - `pinned`: the pinned provider, then local.
+- **Router rules**:
+  - Cloud needs both your consent and the provider switched on.
+  - Unknown prices are never used.
+  - A **paid model is only ever the first choice**, and only with "allow paid".
+  - If a free provider was skipped because it was failing, paid models are removed for that turn entirely.
+- **Budget guard**: before *every* request, including each tool round, it checks this month's paid spend plus the worst-case cost of the request against your budget. Actual cost is recorded after each request.
+- **Orchestrator**:
+  - Runs one turn at a time; a second message gets `busy`.
+  - **Timeouts**: the first output must arrive within 90 s (local, including model load) or 30 s (cloud); gaps can't exceed 45 s; a whole turn is capped at 240 s.
+  - **Fallback** to the next candidate happens only if no text has streamed and no tool has run.
+  - **Tools**: up to 4 rounds.
+  - **Streaming**: text goes out about every 50 ms with sequence numbers.
+  - **Cancellation** saves the partial text as `cancelled`. An error after output saves it as `partial`.
+  - **State**: assistant state moves through thinking, executing, idle, and error, which resets to idle after 8 s.
+  - **Events**: `chat.start`, `chat.route` (provider, model, local/cloud, cost class, fallback reason), `chat.delta`, `chat.tool`, `chat.done` (status, tokens, cost) and `chat.error`.
 
 ## Phase 1 — Foundation (code complete, not executed)
 

@@ -33,9 +33,14 @@ ProviderFactory = Callable[[ProviderId, str | None, ProviderPrefs], Provider]
 
 
 class ProviderUnavailable(Exception):
-    def __init__(self, provider: ProviderId, reason: str) -> None:
+    """`kind` is "config" when the user hasn't set the provider up, "health" when it is failing."""
+
+    def __init__(
+        self, provider: ProviderId, reason: str, kind: Literal["config", "health"] = "config"
+    ) -> None:
         self.provider = provider
         self.reason = reason
+        self.kind = kind
         super().__init__(f"{provider}: {reason}")
 
 
@@ -138,7 +143,7 @@ class ProviderRegistry:
         except ProviderError as exc:
             explicit = prefs.fast_model if tier == "fast" else prefs.deep_model
             if provider != "ollama" and not explicit:
-                raise ProviderUnavailable(provider, f"Could not list models: {exc.message}") from None
+                raise ProviderUnavailable(provider, f"Could not list models: {exc.message}", "health") from None
             models = []  # an explicitly chosen model can still be tried
         model_id = choose_model(provider, tier, models, prefs, settings.local_model)
         if not model_id:
