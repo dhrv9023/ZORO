@@ -1,6 +1,6 @@
 # ZORO — Progress
 
-_Last updated: 2026-12-02 (Phase 2 in progress: milestone 2.1 written)_
+_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.2 written)_
 
 ## How to read this file
 
@@ -19,7 +19,7 @@ separate states:
 | Milestone | Code | Tests written | Tests executed |
 |---|---|---|---|
 | 2.1 Phase 1 hardening, AI settings, secure key storage | ✅ written | ✅ 14 new (`test_foundation_p2.py`) + 1 updated | ⏳ not run |
-| 2.2 Provider layer (Ollama, Groq/OpenRouter/custom, Gemini, Claude, fake) | ⏳ | ⏳ | ⏳ |
+| 2.2 Provider layer (Ollama, Groq/OpenRouter/custom, Gemini, Claude, fake) | ✅ written | ✅ 20 new (`test_providers.py`) | ⏳ not run |
 | 2.3 Conversation + memory storage, usage ledger, retention | ⏳ | ⏳ | ⏳ |
 | 2.4 Tool registry + Phase 2 tools | ⏳ | ⏳ | ⏳ |
 | 2.5 Context builder, language detection, router, budget guard, orchestrator | ⏳ | ⏳ | ⏳ |
@@ -49,6 +49,41 @@ separate states:
 - **Redaction** now covers OpenRouter, Groq, Gemini, OpenAI-style, `x-api-key` and `?key=` secrets.
 - **Health**: Claude's "key present" check is replaced by `cloud` (mode). Ollama now reports whether the configured model is pulled.
 - **Rust shell**: restarts a crashed backend up to 3 times, re-reading the token each time, and has a new `refresh_backend` command. The UI side of the token refresh lands with 2.7.
+
+### 2.2 details
+
+- **Common types**: every adapter takes a provider-neutral `ChatRequest` and streams `TextDelta`, `ToolCall`, `Usage` and `Finished` events.
+  - Errors use one taxonomy: auth, rate limit, timeout, offline, overloaded, bad request, model not found, refused, empty.
+  - Error messages are redacted when they're created.
+- **Adapters** (`zoro/intelligence/providers/`):
+  - **Ollama**: native `/api/chat` NDJSON streaming, `num_ctx` 8192, `keep_alive` 15m. Only one generation runs at a time, because of the 4 GB GPU.
+  - **Groq, OpenRouter, custom**: the official `openai` SDK with `max_retries=0`. Streamed tool calls are reassembled. When a custom server reports no usage, usage is estimated and flagged.
+  - **Gemini**: `google-genai`, with automatic function calling disabled. Thought signatures are kept for tool calls, and unsupported schema keywords are stripped.
+  - **Claude**: `anthropic` SDK. The system prompt is cached, tools use `strict`, and `effort` is sent only to non-Haiku models. Thinking blocks are replayed unchanged. There is no `thinking` parameter and no server-side `fallbacks`.
+  - **Fake**: a scripted provider for tests.
+- **No hardcoded model IDs** (`model_select.py`):
+  - Your explicit choice always wins.
+  - Otherwise the model is chosen from the provider's live model list:
+    - Gemini: the newest stable Flash-Lite for fast, and Pro (falling back to Flash) for deep.
+    - Groq: `-instant` for fast, the largest model for deep.
+    - Claude: the newest Haiku for fast, the newest Opus for deep.
+    - OpenRouter: only `:free` models.
+- **Pricing** (`pricing.py`):
+  - Only Anthropic list prices are built in, checked 2026-12-02.
+  - OpenRouter prices come from its live list.
+  - Groq and Gemini count as free tier unless you declare them paid.
+  - Custom endpoints are *unknown* until declared.
+  - Anything unknown is classed `unknown`, which the budget guard (2.5) will always block.
+- **Registry**:
+  - Builds adapters only when a key exists (and a base URL, for custom).
+  - Rebuilds an adapter when its key or URL changes.
+  - Caches model lists for 10 minutes.
+  - Resolves provider + tier into model + billing.
+- **Circuit breaker**:
+  - 3 consecutive transient failures pause a provider for 60 s.
+  - A rate limit pauses it for `retry-after` (capped at 5 min).
+  - A rejected key disables it until the key is changed.
+  - Bad requests don't count against provider health.
 
 ## Phase 1 — Foundation (code complete, not executed)
 

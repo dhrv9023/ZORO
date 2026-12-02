@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from zoro import __version__
 from zoro.api import routes, ws
 from zoro.config import AppConfig
+from zoro.intelligence.registry import ProviderFactory
 from zoro.security.keystore import KeyringBackend
 from zoro.services import Services
 
@@ -24,10 +25,11 @@ def create_app(
     api_token: str,
     on_parent_exit: Callable[[], None] | None = None,
     keyring_backend: KeyringBackend | None = None,
+    provider_factory: ProviderFactory | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        svc = Services.create(config, keyring_backend)
+        svc = Services.create(config, keyring_backend, provider_factory)
         await svc.db.run(svc.keys.register_all)
         app.state.services = svc
         tasks = [asyncio.create_task(svc.metrics.run(), name="metrics")]
@@ -46,6 +48,7 @@ def create_app(
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            await svc.providers.aclose()
             svc.db.close()
             log.info("ZORO backend stopped")
 

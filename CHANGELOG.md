@@ -15,6 +15,13 @@ All notable changes to ZORO are documented here. Format: [Keep a Changelog](http
 - Database: statement-list migrations and `Database.run()`, which runs blocking SQLite calls on a worker thread.
 - Rust shell: restarts a crashed backend (up to 3 times) and adds a `refresh_backend` command that re-reads the token.
 
+### Added (2.2)
+- Provider layer: Ollama, Groq, OpenRouter, custom OpenAI-compatible, Gemini and Claude adapters behind one streaming interface, plus a scripted fake provider for tests.
+- Models are chosen from each provider's live model list or set explicitly by you; no model IDs are hardcoded.
+- Billing classification: only verified Anthropic list prices are built in, OpenRouter uses its live prices, and unknown pricing is flagged `unknown`.
+- Provider registry with a model-list cache and a per-provider circuit breaker.
+- Dependencies: `anthropic`, `google-genai`, `openai`.
+
 ### Changed (2.1)
 - Event bus: events can be non-droppable. A window that overflows on them is disconnected rather than silently losing data.
 - `state` events are non-droppable.
