@@ -42,21 +42,36 @@ class AppConfig(BaseSettings):
     ollama_url: str = "http://127.0.0.1:11434"
     allowed_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_ALLOWED_ORIGINS))
     api_token: SecretStr | None = None
+    # Environment / .env overrides for provider keys. Normally keys live in Windows
+    # Credential Manager (see security/keystore.py); these exist for development and CI.
     anthropic_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("ANTHROPIC_API_KEY", "ZORO_ANTHROPIC_API_KEY"),
     )
+    gemini_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY")
+    )
+    groq_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("GROQ_API_KEY", "ZORO_GROQ_API_KEY")
+    )
+    openrouter_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OPENROUTER_API_KEY", "ZORO_OPENROUTER_API_KEY"),
+    )
+    custom_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("ZORO_CUSTOM_API_KEY")
+    )
 
     @field_validator("host")
     @classmethod
-    def _loopback_only(cls, value: str) -> str:
+    def loopback_only(cls, value: str) -> str:
         if value not in _LOOPBACK_HOSTS:
             raise ValueError("ZORO only binds to loopback (127.0.0.1, ::1 or localhost)")
         return value
 
     @field_validator("log_level")
     @classmethod
-    def _upper_level(cls, value: str) -> str:
+    def upper_level(cls, value: str) -> str:
         return value.upper()
 
     @property

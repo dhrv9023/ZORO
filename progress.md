@@ -1,73 +1,78 @@
 # ZORO — Progress
 
-_Last updated: 2026-12-02 (Phase 1 code complete, awaiting verification on the target machine)_
+_Last updated: 2026-12-02 (Phase 2 in progress: milestone 2.1 written)_
 
-## Verification status
+## How to read this file
 
-> **Important:** Phase 1 was written on the office laptop, which has no Python, Node or Rust
-> toolchain. **None of the code has been executed, built or tested yet.** Nothing below counts as
-> "working" until `.\scripts\verify.ps1` passes and the manual checklist is done on the HP Victus.
+ZORO is written on an office laptop with no Python, Node or Rust toolchain. All execution,
+integration and hardware testing happens later on the HP Victus. Every item therefore has three
+separate states:
+
+- **Written**: the code or test exists in the repository.
+- **Executed**: it has been run (on the Victus) and the result is recorded here.
+- **Passed / failed**: the outcome of that run.
+
+**Nothing in this repository has been executed yet.** No test has passed, because none has run.
+
+## Phase 2 — AI brain
+
+| Milestone | Code | Tests written | Tests executed |
+|---|---|---|---|
+| 2.1 Phase 1 hardening, AI settings, secure key storage | ✅ written | ✅ 14 new (`test_foundation_p2.py`) + 1 updated | ⏳ not run |
+| 2.2 Provider layer (Ollama, Groq/OpenRouter/custom, Gemini, Claude, fake) | ⏳ | ⏳ | ⏳ |
+| 2.3 Conversation + memory storage, usage ledger, retention | ⏳ | ⏳ | ⏳ |
+| 2.4 Tool registry + Phase 2 tools | ⏳ | ⏳ | ⏳ |
+| 2.5 Context builder, language detection, router, budget guard, orchestrator | ⏳ | ⏳ | ⏳ |
+| 2.6 REST + WebSocket streaming protocol | ⏳ | ⏳ | ⏳ |
+| 2.7 Frontend: streaming chat, AI settings, consent, memories | ⏳ | ⏳ | ⏳ |
+| 2.8 Docs, `verify.ps1 -Live`, live provider tests | ⏳ | ⏳ | ⏳ |
+
+### 2.1 details
+
+- **Migrations** can be lists of statements (needed for full-text-search triggers). `Database.run()` moves blocking SQLite calls off the event loop.
+- **Event bus**: chat and state events are non-droppable. A window that falls behind is disconnected (`_overflow` → WebSocket close 1013) instead of silently losing text.
+- **AI settings**:
+  - `ai_mode` defaults to `local_only`.
+  - `cloud_consent_at` is internal and can't be set through PATCH.
+  - `allow_paid` defaults to false; monthly budget $5.
+  - `local_model` is `qwen2.5:3b`.
+  - Fast and deep provider order follow your decisions.
+  - Also added: pinned provider/model and history retention.
+- **Provider preferences** (`provider.<id>` rows):
+  - Each provider is disabled by default, even when it has a key.
+  - You can declare billing (free tier, free or paid) and prices.
+  - A custom `base_url` must be https, or http only to this PC or your local network.
+- **Key storage**:
+  - Windows Credential Manager via `keyring`, overridable by environment variables or `.env`.
+  - Malformed keys are rejected, and every key is registered with the log redactor.
+  - `python -m zoro keys list|set|delete` stores keys from a terminal with hidden input.
+- **Redaction** now covers OpenRouter, Groq, Gemini, OpenAI-style, `x-api-key` and `?key=` secrets.
+- **Health**: Claude's "key present" check is replaced by `cloud` (mode). Ollama now reports whether the configured model is pulled.
+- **Rust shell**: restarts a crashed backend up to 3 times, re-reading the token each time, and has a new `refresh_backend` command. The UI side of the token refresh lands with 2.7.
+
+## Phase 1 — Foundation (code complete, not executed)
 
 | Check | How | Status |
 |---|---|---|
-| Backend lint (ruff) | `verify.ps1` | ⏳ not run |
-| Backend types (mypy strict) | `verify.ps1` | ⏳ not run |
-| Backend tests (pytest, 24 tests) | `verify.ps1` | ⏳ not run |
-| Backend live smoke test (spawn, health, auth, metrics) | `verify.ps1` | ⏳ not run |
-| Frontend typecheck | `verify.ps1` | ⏳ not run |
-| Frontend tests (Vitest, 20 tests) | `verify.ps1` | ⏳ not run |
-| Frontend production build | `verify.ps1` | ⏳ not run |
-| Rust shell compiles (`cargo check`) | `verify.ps1` | ⏳ not run |
+| Backend lint, types, tests | `verify.ps1` | ⏳ not run |
+| Backend live smoke test | `verify.ps1` | ⏳ not run |
+| Frontend typecheck, tests, build | `verify.ps1` | ⏳ not run |
+| Rust shell compiles | `verify.ps1` | ⏳ not run |
 | App launches, backend auto-starts, UI shows Online | manual, `dev.ps1` | ⏳ not run |
 | Telemetry matches Task Manager (CPU/RAM/GPU) | manual | ⏳ not run |
-| Chat round trip shows Phase 2 notice | manual | ⏳ not run |
-| Close → tray; tray Quit stops backend (no `python.exe` left) | manual + Task Manager | ⏳ not run |
-| Start with Windows on/off (registry Run key) | manual, installed build | ⏳ not run |
-| Start minimised honoured at sign-in | manual, reboot | ⏳ not run |
+| Close → tray; tray Quit stops backend (no `python.exe` left) | manual | ⏳ not run |
+| Start with Windows on/off; start minimised | manual, installed build | ⏳ not run |
 | Killing ZORO.exe makes backend exit within ~2 s | manual | ⏳ not run |
-
-## Phase 1 — Foundation
-
-| Item | Code | Notes |
-|---|---|---|
-| Project structure | ✅ written | `backend/`, `desktop/`, `scripts/` |
-| Tauri desktop shell | ✅ written | tray, close-to-tray, single instance, autostart, backend supervisor |
-| React interface + visual identity | ✅ written | Reactor (6 states), HUD panels, settings drawer |
-| Python backend | ✅ written | FastAPI, SQLite, settings, state, events |
-| Backend ↔ frontend communication | ✅ written | REST + WebSocket, token-authenticated |
-| Health monitoring | ✅ written | psutil + nvidia-smi telemetry, component health |
-| Windows startup configuration | ✅ written | autostart plugin + `start_minimised` |
-| Tests | ✅ written | 24 pytest, 20 Vitest (counts include parametrised cases) |
-| Docs | ✅ written | README, ARCHITECTURE, this file, CHANGELOG |
-
-## What deliberately does not work yet
-
-- **Conversation:** messages reach the backend, but ZORO only replies with a notice that AI arrives
-  in Phase 2. It isn't intelligent yet.
-- **Voice:** the mic button is disabled. Voice settings are saved but unused until Phase 3.
-- **Reactor states** other than idle and error are reached only through Settings → Reactor preview.
-  Nothing in Phase 1 drives listening, thinking, speaking or executing.
-- **Schedule, tasks, weather, notifications:** not shown, on purpose. Their panels arrive with real data in Phase 5.
 
 ## Known issues and limitations
 
-1. **Untested.** See above. Expect a small number of fixes on first run. mypy strict and exact
-   Tauri API signatures are the most likely to need adjustment.
-2. **Backend depends on the repo venv.** Even the installed build launches
-   `backend\.venv\Scripts\python.exe` from the repo path compiled into the binary. A self-contained
-   (PyInstaller) sidecar is planned for after Phase 3.
-3. **Stale backend after a Rust hot-reload in dev.** If the shell restarts while an old backend is
-   still shutting down, the new shell may attach to the dying backend. The UI then reconnects
-   indefinitely. Workaround: restart `dev.ps1`. The fix is to compare the runtime file's PID with the
-   process listening on the port.
-4. **Autostart registered from `dev.ps1`** points at the debug executable. Enable it from the installed build.
-5. **Ollama check** reports reachability only. Model availability (e.g. `qwen2.5:3b` pulled) is checked from Phase 2.
+1. **Nothing has been executed.** Expect first-run fixes. The most likely spots are mypy strict and exact third-party SDK signatures (Tauri, google-genai, openai, anthropic).
+2. **Backend depends on the repo venv.** A self-contained (PyInstaller) sidecar is planned for after Phase 3.
+3. **Autostart registered from `dev.ps1`** points at the debug executable. Enable it from the installed build.
+4. **`keys delete`** reports "No stored key" if Credential Manager itself fails, because keyring backend errors and a missing key look the same.
 
-## Next: Phase 2 — AI brain
+## What deliberately does not work yet
 
-- `intelligence/`: Claude client (`claude-opus-5-5`, streaming, adaptive thinking, prompt caching,
-  refusal fallbacks), Ollama client (`qwen2.5:3b`), model router with a budget guard.
-- `core/orchestrator.py`: drives the `thinking` and `speaking` states through the state machine.
-- Conversation persistence and initial long-term memory tables.
-- Tool registry skeleton (no OS-affecting tools until Phase 4).
-- Multilingual prompt and language detection (Devanagari, Roman Hindi, English).
+- **Voice:** Phase 3.
+- **Computer control:** Phase 4. Phase 2 tools are read-only or memory-only by design.
+- **Schedule, tasks, weather, notifications:** Phase 5.

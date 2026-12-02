@@ -13,17 +13,22 @@ from fastapi.middleware.cors import CORSMiddleware
 from zoro import __version__
 from zoro.api import routes, ws
 from zoro.config import AppConfig
+from zoro.security.keystore import KeyringBackend
 from zoro.services import Services
 
 log = logging.getLogger(__name__)
 
 
 def create_app(
-    config: AppConfig, api_token: str, on_parent_exit: Callable[[], None] | None = None
+    config: AppConfig,
+    api_token: str,
+    on_parent_exit: Callable[[], None] | None = None,
+    keyring_backend: KeyringBackend | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        svc = Services.create(config)
+        svc = Services.create(config, keyring_backend)
+        await svc.db.run(svc.keys.register_all)
         app.state.services = svc
         tasks = [asyncio.create_task(svc.metrics.run(), name="metrics")]
         if config.parent_pid and on_parent_exit:

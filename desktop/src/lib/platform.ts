@@ -22,6 +22,13 @@ export async function backendStatus(): Promise<BackendStatus> {
   return invoke<BackendStatus>("backend_info");
 }
 
+/** Asks the shell to re-detect (or respawn) the backend and re-read its token. */
+export async function refreshBackend(): Promise<void> {
+  if (!isTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("refresh_backend");
+}
+
 export async function launchedByAutostart(): Promise<boolean> {
   if (!isTauri()) return false;
   const { invoke } = await import("@tauri-apps/api/core");

@@ -20,6 +20,14 @@ fn backend_info(state: State<'_, Arc<BackendState>>) -> BackendStatus {
     state.status()
 }
 
+/// Re-detects the backend (spawning it if it is gone) and re-reads its token. The UI calls
+/// this after repeated connection failures; poll `backend_info` for the result.
+#[tauri::command]
+fn refresh_backend(state: State<'_, Arc<BackendState>>) {
+    let backend = Arc::clone(&state);
+    thread::spawn(move || backend.start());
+}
+
 #[tauri::command]
 fn launched_by_autostart(ctx: State<'_, LaunchContext>) -> bool {
     ctx.autostart
@@ -80,7 +88,11 @@ pub fn run() {
         ))
         .manage(Arc::clone(&backend))
         .manage(LaunchContext { autostart })
-        .invoke_handler(tauri::generate_handler![backend_info, launched_by_autostart])
+        .invoke_handler(tauri::generate_handler![
+            backend_info,
+            refresh_backend,
+            launched_by_autostart
+        ])
         .setup(move |app| {
             build_tray(app)?;
             // At sign-in the UI decides whether to reveal the window (start-minimised setting).
@@ -88,7 +100,10 @@ pub fn run() {
                 show_main_window(app.handle());
             }
             let backend = Arc::clone(&backend);
-            thread::spawn(move || backend.start());
+            thread::spawn(move || {
+                backend.start();
+                backend.supervise();
+            });
             Ok(())
         })
         .on_window_event(|window, event| {

@@ -39,4 +39,4 @@ class StateManager:
             return
         log.debug("State %s -> %s", self._current.state, state)
         self._current = new
-        self._bus.publish({"type": "state", "data": new.model_dump(mode="json")})
+        self._bus.publish({"type": "state", "data": new.model_dump(mode="json")}, droppable=False)

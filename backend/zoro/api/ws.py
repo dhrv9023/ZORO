@@ -8,7 +8,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from zoro import __version__
-from zoro.core.events import Event, offer
+from zoro.core.events import OVERFLOW_EVENT, Event, offer
 from zoro.security.tokens import tokens_match
 from zoro.services import Services
 
@@ -90,7 +90,12 @@ async def websocket_endpoint(ws: WebSocket) -> None:
 async def _pump(ws: WebSocket, queue: asyncio.Queue[Event]) -> None:
     try:
         while True:
-            await ws.send_json(await queue.get())
+            event = await queue.get()
+            if event is OVERFLOW_EVENT:
+                log.warning("UI client fell behind on stream events; closing so it resyncs")
+                await ws.close(code=status.WS_1013_TRY_AGAIN_LATER)
+                return
+            await ws.send_json(event)
     except (WebSocketDisconnect, RuntimeError):
         pass  # socket closed; the receive loop handles cleanup
 

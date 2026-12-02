@@ -2,7 +2,25 @@
 
 All notable changes to ZORO are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [Unreleased] — Phase 2: AI brain (in progress)
+
+### Added (2.1)
+- AI settings: `ai_mode` (default `local_only`), cloud consent timestamp (internal), `allow_paid`
+  (default off), `monthly_budget_usd` (default 5), `local_model` (default `qwen2.5:3b`), fast/deep
+  provider order, pinned provider/model, history retention.
+- Per-provider preferences (enabled, models, declared billing, prices, custom base URL) stored as `provider.<id>` settings.
+- Provider catalog with location, default billing and privacy summaries plus policy links.
+- `KeyStore`: Windows Credential Manager via `keyring`, with env/.env overrides.
+- `python -m zoro keys list|set|delete` CLI.
+- Database: statement-list migrations and `Database.run()`, which runs blocking SQLite calls on a worker thread.
+- Rust shell: restarts a crashed backend (up to 3 times) and adds a `refresh_backend` command that re-reads the token.
+
+### Changed (2.1)
+- Event bus: events can be non-droppable. A window that overflows on them is disconnected rather than silently losing data.
+- `state` events are non-droppable.
+- Health: the `claude` component is replaced by `cloud`, and the Ollama check verifies that the configured model is pulled.
+- Pydantic validators no longer use names starting with `_`.
+- Log redaction covers Gemini, Groq, OpenRouter and OpenAI-style keys, plus `x-api-key` and `?key=`.
 
 ## [0.1.0] — Phase 1: Foundation — 2026-12-02
 

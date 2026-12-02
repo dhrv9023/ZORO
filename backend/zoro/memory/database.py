@@ -1,17 +1,25 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 log = logging.getLogger(__name__)
 
-# Append-only: each entry upgrades the schema by one version. Never edit a shipped migration.
-MIGRATIONS: list[str] = [
+P = ParamSpec("P")
+T = TypeVar("T")
+
+# A migration is either a script split on ";" (only safe without triggers) or an explicit
+# sequence of statements. Append-only: never edit a shipped migration.
+Migration = str | Sequence[str]
+
+MIGRATIONS: list[Migration] = [
+    # v1 (Phase 1)
     """
     CREATE TABLE settings (
         key        TEXT PRIMARY KEY,
@@ -23,7 +31,11 @@ MIGRATIONS: list[str] = [
 
 
 class Database:
-    """Thread-safe wrapper around a single SQLite connection."""
+    """Thread-safe wrapper around a single SQLite connection.
+
+    Methods are synchronous; async code must call them through `run()` so the event loop
+    never blocks on disk I/O.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -40,14 +52,15 @@ class Database:
         with self._lock:
             return int(self._conn.execute("PRAGMA user_version").fetchone()[0])
 
-    def migrate(self) -> None:
+    def migrate(self, migrations: Sequence[Migration] | None = None) -> None:
+        steps = MIGRATIONS if migrations is None else migrations
         with self._lock:
             current = self.schema_version
-            for version, script in enumerate(MIGRATIONS[current:], start=current + 1):
+            for version, migration in enumerate(steps[current:], start=current + 1):
                 log.info("Applying database migration %d", version)
                 self._conn.execute("BEGIN")
                 try:
-                    for statement in _split_statements(script):
+                    for statement in _statements(migration):
                         self._conn.execute(statement)
                     self._conn.execute(f"PRAGMA user_version = {version}")
                     self._conn.execute("COMMIT")
@@ -67,9 +80,22 @@ class Database:
             else:
                 self._conn.execute("COMMIT")
 
+    def execute(self, sql: str, params: Sequence[Any] = ()) -> int:
+        with self._lock:
+            return self._conn.execute(sql, params).rowcount
+
     def fetchall(self, sql: str, params: Sequence[Any] = ()) -> list[sqlite3.Row]:
         with self._lock:
             return self._conn.execute(sql, params).fetchall()
+
+    def fetchone(self, sql: str, params: Sequence[Any] = ()) -> sqlite3.Row | None:
+        with self._lock:
+            row: sqlite3.Row | None = self._conn.execute(sql, params).fetchone()
+            return row
+
+    async def run(self, fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+        """Run a blocking database function on a worker thread."""
+        return await asyncio.to_thread(fn, *args, **kwargs)
 
     def ping(self) -> bool:
         try:
@@ -85,5 +111,7 @@ class Database:
             self._conn.close()
 
 
-def _split_statements(script: str) -> list[str]:
-    return [s.strip() for s in script.split(";") if s.strip()]
+def _statements(migration: Migration) -> list[str]:
+    if isinstance(migration, str):
+        return [s.strip() for s in migration.split(";") if s.strip()]
+    return [s.strip() for s in migration if s.strip()]

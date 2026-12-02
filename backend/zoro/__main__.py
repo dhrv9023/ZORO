@@ -26,7 +26,13 @@ def port_available(host: str, port: int) -> bool:
     return True
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["keys"]:
+        from zoro.cli import keys_command
+
+        return keys_command(args[1:])
+
     config = AppConfig()
     setup_logging(config)
     log.info(

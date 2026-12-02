@@ -5,7 +5,10 @@ use std::{
     net::{SocketAddr, TcpStream},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -24,9 +27,14 @@ pub enum BackendStatus {
     Failed { error: String },
 }
 
+const MAX_RESTARTS: u32 = 3;
+const SUPERVISE_INTERVAL: Duration = Duration::from_secs(2);
+
 pub struct BackendState {
     status: Mutex<BackendStatus>,
     child: Mutex<Option<Child>>,
+    starting: Mutex<()>,
+    stopping: AtomicBool,
 }
 
 impl Default for BackendState {
@@ -34,6 +42,8 @@ impl Default for BackendState {
         Self {
             status: Mutex::new(BackendStatus::Starting),
             child: Mutex::new(None),
+            starting: Mutex::new(()),
+            stopping: AtomicBool::new(false),
         }
     }
 }
@@ -43,8 +53,13 @@ impl BackendState {
         self.status.lock().unwrap().clone()
     }
 
-    /// Blocks until the backend is reachable (spawning it if needed) and records the result.
+    /// Blocks until the backend is reachable (spawning it if needed) and records the result,
+    /// including a fresh token. A concurrent call returns immediately.
     pub fn start(&self) {
+        let Ok(_guard) = self.starting.try_lock() else {
+            return;
+        };
+        *self.status.lock().unwrap() = BackendStatus::Starting;
         let result = self.ensure_running();
         if let Err(error) = &result {
             eprintln!("[zoro] backend failed to start: {error}");
@@ -55,8 +70,40 @@ impl BackendState {
         };
     }
 
+    /// Restarts a backend this shell spawned if it exits unexpectedly (bounded).
+    pub fn supervise(&self) {
+        let mut restarts = 0;
+        loop {
+            thread::sleep(SUPERVISE_INTERVAL);
+            if self.stopping.load(Ordering::SeqCst) {
+                return;
+            }
+            let exited = match self.child.lock().unwrap().as_mut() {
+                Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+                None => false,
+            };
+            if !exited {
+                continue;
+            }
+            self.child.lock().unwrap().take();
+            if restarts >= MAX_RESTARTS {
+                *self.status.lock().unwrap() = BackendStatus::Failed {
+                    error: format!(
+                        "The backend stopped unexpectedly {MAX_RESTARTS} times. See {}",
+                        logs_dir().join("zoro.log").display()
+                    ),
+                };
+                return;
+            }
+            restarts += 1;
+            eprintln!("[zoro] backend exited; restarting ({restarts}/{MAX_RESTARTS})");
+            self.start();
+        }
+    }
+
     /// Kills the backend if this shell started it. An externally started backend is left alone.
     pub fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
         if let Some(mut child) = self.child.lock().unwrap().take() {
             let _ = child.kill();
             let _ = child.wait();
