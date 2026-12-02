@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ConversationPanel } from "./components/ConversationPanel";
 import { Reactor, STATE_LABELS } from "./components/Reactor";
@@ -44,6 +44,15 @@ export default function App() {
   const realState: AssistantState = zoro.connection === "failed" ? "error" : zoro.assistant.state;
   const shownState = preview ?? realState;
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const { listConversations, loadConversation, deleteConversation } = zoro;
+  const history = useMemo(
+    () => ({
+      load: listConversations,
+      onOpen: (id: string) => void loadConversation(id),
+      onDelete: deleteConversation,
+    }),
+    [listConversations, loadConversation, deleteConversation],
+  );
 
   return (
     <div className="app" data-reduce-motion={zoro.settings?.reduce_motion ? "true" : "false"}>
@@ -64,7 +73,15 @@ export default function App() {
           </div>
         </section>
 
-        <ConversationPanel messages={zoro.messages} online={zoro.connection === "online"} onSend={zoro.sendChat} />
+        <ConversationPanel
+          messages={zoro.messages}
+          online={zoro.connection === "online"}
+          busy={zoro.activeTurn !== null}
+          onSend={zoro.sendChat}
+          onCancel={zoro.cancelChat}
+          onNew={zoro.newConversation}
+          history={history}
+        />
       </main>
 
       <StatusBar components={zoro.components} />
@@ -75,6 +92,7 @@ export default function App() {
           preview={preview}
           onPreview={setPreview}
           onChange={zoro.updateSettings}
+          api={zoro.api}
           onClose={closeSettings}
         />
       ) : null}

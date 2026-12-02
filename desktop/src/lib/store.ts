@@ -3,6 +3,7 @@ import type {
   ComponentHealth,
   ServerEvent,
   StateInfo,
+  StoredMessage,
   SystemMetrics,
   UserSettings,
 } from "./types";
@@ -22,6 +23,9 @@ export interface ZoroState {
   components: ComponentHealth[];
   settings: UserSettings | null;
   messages: ChatEntry[];
+  conversationId: string | null;
+  /** Id of the turn currently streaming, if any. */
+  activeTurn: string | null;
 }
 
 export const initialState: ZoroState = {
@@ -34,6 +38,8 @@ export const initialState: ZoroState = {
   components: [],
   settings: null,
   messages: [],
+  conversationId: null,
+  activeTurn: null,
 };
 
 export type Action =
@@ -41,15 +47,58 @@ export type Action =
   | { type: "connection"; connection: Connection; error?: string | null }
   | { type: "components"; components: ComponentHealth[] }
   | { type: "settings"; settings: UserSettings }
-  | { type: "chat.sent"; entry: ChatEntry };
+  | { type: "chat.sent"; entry: ChatEntry }
+  | { type: "conversation.new" }
+  | { type: "conversation.loaded"; conversationId: string; messages: StoredMessage[] };
+
+export const replyId = (turnId: string) => `r-${turnId}`;
 
 function withMetrics(state: ZoroState, metrics: SystemMetrics): ZoroState {
   const cpuHistory = [...state.cpuHistory, metrics.cpu_percent].slice(-CPU_HISTORY_LENGTH);
   return { ...state, metrics, cpuHistory };
 }
 
-function withMessage(state: ZoroState, entry: ChatEntry): ZoroState {
-  return { ...state, messages: [...state.messages, entry].slice(-MAX_MESSAGES) };
+function withMessages(state: ZoroState, ...entries: ChatEntry[]): ZoroState {
+  return { ...state, messages: [...state.messages, ...entries].slice(-MAX_MESSAGES) };
+}
+
+/** Applies `change` to the reply entry for `turnId`, creating it first if this window missed chat.sent. */
+function updateReply(state: ZoroState, turnId: string, change: (entry: ChatEntry) => ChatEntry): ZoroState {
+  const id = replyId(turnId);
+  const index = state.messages.findIndex((m) => m.id === id);
+  if (index === -1) {
+    const created = change({ id, role: "zoro", kind: "message", text: "", at: Date.now(), status: "streaming", seq: 0 });
+    return withMessages(state, created);
+  }
+  const messages = state.messages.slice();
+  messages[index] = change(messages[index]);
+  return { ...state, messages };
+}
+
+export function fromStored(messages: StoredMessage[]): ChatEntry[] {
+  return messages
+    .filter((m) => m.content !== "" || m.role === "notice")
+    .map((m): ChatEntry => ({
+      id: `s-${m.id}`,
+      role: m.role === "user" ? "user" : "zoro",
+      kind: m.role === "notice" ? "error" : "message",
+      text: m.content,
+      at: Date.parse(m.created_at) || 0,
+      status: m.role === "assistant" ? m.status : undefined,
+      route:
+        m.role === "assistant" && m.provider && m.model && m.location
+          ? {
+              provider: m.provider,
+              provider_name: m.provider,
+              model: m.model,
+              location: m.location,
+              cost_class: m.location === "local" ? "free" : "unknown",
+              billing_note: "",
+              fallback_reason: null,
+            }
+          : undefined,
+      tools: m.tools.map((t, i) => ({ call_id: `${m.id}-${i}`, name: t.name, status: t.ok ? "ok" : "error" })),
+    }));
 }
 
 export function reducer(state: ZoroState, action: Action): ZoroState {
@@ -65,7 +114,24 @@ export function reducer(state: ZoroState, action: Action): ZoroState {
     case "settings":
       return { ...state, settings: action.settings };
     case "chat.sent":
-      return withMessage(state, action.entry);
+      return {
+        ...withMessages(state, action.entry, {
+          id: replyId(action.entry.id),
+          role: "zoro",
+          kind: "message",
+          text: "",
+          at: action.entry.at,
+          status: "streaming",
+          seq: 0,
+        }),
+        activeTurn: state.activeTurn ?? action.entry.id,
+      };
+    case "conversation.new":
+      return state.activeTurn ? state : { ...state, messages: [], conversationId: null };
+    case "conversation.loaded":
+      return state.activeTurn
+        ? state
+        : { ...state, conversationId: action.conversationId, messages: fromStored(action.messages).slice(-MAX_MESSAGES) };
     case "server":
       return applyServerEvent(state, action.event);
   }
@@ -74,21 +140,62 @@ export function reducer(state: ZoroState, action: Action): ZoroState {
 function applyServerEvent(state: ZoroState, event: ServerEvent): ZoroState {
   switch (event.type) {
     case "hello": {
-      const next = { ...state, version: event.data.version, assistant: event.data.state };
+      let next: ZoroState = { ...state, version: event.data.version, assistant: event.data.state };
+      if (!event.data.busy && next.activeTurn) {
+        // Reconnected after the turn ended while we were away: stop showing it as live.
+        next = updateReply({ ...next, activeTurn: null }, next.activeTurn, (e) =>
+          e.status === "streaming" ? { ...e, status: e.text ? "partial" : "error" } : e,
+        );
+      }
       return event.data.metrics ? withMetrics(next, event.data.metrics) : next;
     }
     case "state":
       return { ...state, assistant: event.data };
     case "system.metrics":
       return withMetrics(state, event.data);
-    case "chat.response":
-      return withMessage(state, {
-        id: `r-${event.data.reply_to}`,
-        role: "zoro",
-        kind: event.data.kind === "system" ? "system" : "message",
-        text: event.data.text,
-        at: Date.now(),
+    case "chat.start":
+      return { ...state, conversationId: event.data.conversation_id, activeTurn: event.data.id };
+    case "chat.route": {
+      const { id, ...route } = event.data;
+      return updateReply(state, id, (e) => ({ ...e, route }));
+    }
+    case "chat.delta":
+      return updateReply(state, event.data.id, (e) =>
+        event.data.seq <= (e.seq ?? 0) ? e : { ...e, text: e.text + event.data.text, seq: event.data.seq },
+      );
+    case "chat.tool":
+      return updateReply(state, event.data.id, (e) => {
+        const tools = (e.tools ?? []).filter((t) => t.call_id !== event.data.call_id);
+        return { ...e, tools: [...tools, { call_id: event.data.call_id, name: event.data.name, status: event.data.status }] };
       });
+    case "chat.done": {
+      const next = updateReply(state, event.data.id, (e) => ({
+        ...e,
+        status: event.data.status,
+        usage: event.data.usage,
+      }));
+      return {
+        ...next,
+        conversationId: event.data.conversation_id,
+        activeTurn: state.activeTurn === event.data.id ? null : state.activeTurn,
+      };
+    }
+    case "chat.error": {
+      const { id, code, message, partial } = event.data;
+      if (code === "busy") {
+        // The backend refused a second message; drop its empty placeholder and say why.
+        const messages = state.messages.filter((m) => m.id !== replyId(id));
+        return {
+          ...withMessages({ ...state, messages }, { id: `e-${id}`, role: "zoro", kind: "error", text: message, at: Date.now() }),
+          activeTurn: state.activeTurn === id ? null : state.activeTurn,
+        };
+      }
+      const next = updateReply(state, id, (e) => ({ ...e, status: partial ? "partial" : "error" }));
+      return {
+        ...withMessages(next, { id: `e-${id}`, role: "zoro", kind: "error", text: message, at: Date.now() }),
+        activeTurn: state.activeTurn === id ? null : state.activeTurn,
+      };
+    }
     case "error":
       return { ...state, error: event.data.message };
     case "pong":

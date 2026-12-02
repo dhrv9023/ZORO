@@ -12,7 +12,7 @@ const NAMES: Record<string, string> = {
   core: "Core",
   database: "Memory DB",
   ollama: "Ollama",
-  claude: "Claude",
+  cloud: "Cloud AI",
   voice: "Voice",
 };
 

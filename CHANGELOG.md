@@ -41,6 +41,11 @@ All notable changes to ZORO are documented here. Format: [Keep a Changelog](http
 - REST: conversations, memories, providers (preferences, live models with cost class, connection test), write-only keys, cloud consent, and usage.
 - WebSocket: `chat.message` and `chat.cancel` from the client; streamed `chat.start`, `chat.route`, `chat.delta`, `chat.tool`, `chat.done` and `chat.error` from the server.
 
+### Added (2.7)
+- Streaming chat UI: reply badges for provider, model, local/cloud, cost and fallback; tool lines; a Stop button; New chat and a history list.
+- AI settings: mode selection behind a consent dialog with privacy information, a confirmation step for paid models, budget and usage, provider cards with a write-only key field, model pickers, a connection test, and memories management.
+- UI re-detects the backend and its token after 3 failed reconnects.
+
 ### Changed (2.6)
 - Switching to a cloud AI mode without recorded consent now returns 409.
 - Validation errors (422) no longer include submitted values.

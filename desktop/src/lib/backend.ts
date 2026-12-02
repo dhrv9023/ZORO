@@ -1,5 +1,20 @@
 import { backendStatus } from "./platform";
-import type { StatusResponse, SystemMetrics, UserSettings } from "./types";
+import type {
+  CloudProviderId,
+  ConversationSummary,
+  KeyStatus,
+  Memory,
+  ModelView,
+  ProviderId,
+  ProviderPrefs,
+  ProviderView,
+  SettingsPatch,
+  StatusResponse,
+  StoredMessage,
+  SystemMetrics,
+  UsageView,
+  UserSettings,
+} from "./types";
 
 export interface BackendInfo {
   baseUrl: string;
@@ -16,6 +31,16 @@ export function backendInfo(port: number, token: string): BackendInfo {
 }
 
 export class BackendStartError extends Error {}
+
+/** An HTTP error with the backend's human-readable `detail` when it sent one. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 /** Waits for the desktop shell to report the backend as ready. */
 export async function waitForBackend(
@@ -35,19 +60,37 @@ export async function waitForBackend(
   throw new BackendStartError("Cancelled");
 }
 
+async function errorMessage(resp: Response): Promise<string> {
+  try {
+    const body = (await resp.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") return body.detail;
+    if (Array.isArray(body.detail)) {
+      return body.detail
+        .map((d: { loc?: unknown[]; msg?: string }) => `${(d.loc ?? []).slice(1).join(".") || "value"}: ${d.msg ?? "invalid"}`)
+        .join("; ");
+    }
+  } catch {
+    // fall through to the generic message
+  }
+  return `HTTP ${resp.status}`;
+}
+
 export class ApiClient {
   constructor(private readonly info: BackendInfo) {}
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const resp = await fetch(`${this.info.baseUrl}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${this.info.token}`,
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    if (!resp.ok) throw new Error(`${method} ${path} failed: HTTP ${resp.status}`);
+  private async request<T>(method: string, path: string, body?: unknown, rawText?: string): Promise<T> {
+    const headers: Record<string, string> = { Authorization: `Bearer ${this.info.token}` };
+    let payload: string | undefined;
+    if (rawText !== undefined) {
+      headers["Content-Type"] = "text/plain";
+      payload = rawText;
+    } else if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      payload = JSON.stringify(body);
+    }
+    const resp = await fetch(`${this.info.baseUrl}${path}`, { method, headers, body: payload });
+    if (!resp.ok) throw new ApiError(resp.status, await errorMessage(resp));
+    if (resp.status === 204) return undefined as T;
     return (await resp.json()) as T;
   }
 
@@ -63,7 +106,84 @@ export class ApiClient {
     return this.request("GET", "/api/settings");
   }
 
-  updateSettings(patch: Partial<UserSettings>): Promise<UserSettings> {
+  updateSettings(patch: SettingsPatch): Promise<UserSettings> {
     return this.request("PATCH", "/api/settings", patch);
   }
+
+  // conversations
+  conversations(limit = 50): Promise<ConversationSummary[]> {
+    return this.request("GET", `/api/conversations?limit=${limit}`);
+  }
+
+  conversationMessages(id: string): Promise<StoredMessage[]> {
+    return this.request("GET", `/api/conversations/${encodeURIComponent(id)}/messages`);
+  }
+
+  deleteConversation(id: string): Promise<void> {
+    return this.request("DELETE", `/api/conversations/${encodeURIComponent(id)}`);
+  }
+
+  // memories
+  memories(query?: string): Promise<Memory[]> {
+    const q = query ? `?q=${encodeURIComponent(query)}` : "";
+    return this.request("GET", `/api/memories${q}`);
+  }
+
+  deleteMemory(id: number): Promise<void> {
+    return this.request("DELETE", `/api/memories/${id}`);
+  }
+
+  // providers, keys, consent, usage
+  providers(): Promise<ProviderView[]> {
+    return this.request("GET", "/api/ai/providers");
+  }
+
+  patchProvider(id: ProviderId, patch: Partial<ProviderPrefs>): Promise<ProviderView> {
+    return this.request("PATCH", `/api/ai/providers/${id}`, patch);
+  }
+
+  providerModels(id: ProviderId, refresh = false): Promise<ModelView[]> {
+    return this.request("GET", `/api/ai/providers/${id}/models${refresh ? "?refresh=true" : ""}`);
+  }
+
+  testProvider(id: ProviderId): Promise<{ status: string; detail: string }> {
+    return this.request("POST", `/api/ai/providers/${id}/test`);
+  }
+
+  /** Write-only: the key is sent once and never comes back. */
+  putKey(id: CloudProviderId, key: string): Promise<KeyStatus> {
+    return this.request("PUT", `/api/ai/keys/${id}`, undefined, key);
+  }
+
+  deleteKey(id: CloudProviderId): Promise<{ deleted: boolean; status: KeyStatus }> {
+    return this.request("DELETE", `/api/ai/keys/${id}`);
+  }
+
+  giveCloudConsent(): Promise<{ cloud_consent_at: string }> {
+    return this.request("POST", "/api/ai/cloud-consent", { accept: true });
+  }
+
+  revokeCloudConsent(): Promise<{ cloud_consent_at: null; ai_mode: "local_only" }> {
+    return this.request("DELETE", "/api/ai/cloud-consent");
+  }
+
+  usage(): Promise<UsageView> {
+    return this.request("GET", "/api/ai/usage");
+  }
 }
+
+/** The subset of the API the AI settings screens use (lets tests pass a fake). */
+export type AiApi = Pick<
+  ApiClient,
+  | "providers"
+  | "patchProvider"
+  | "providerModels"
+  | "testProvider"
+  | "putKey"
+  | "deleteKey"
+  | "giveCloudConsent"
+  | "revokeCloudConsent"
+  | "usage"
+  | "memories"
+  | "deleteMemory"
+>;

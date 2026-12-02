@@ -1,24 +1,142 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
-import type { ChatEntry } from "../lib/types";
+import { formatRelativeTime } from "../lib/format";
+import type { ChatEntry, ChatRoute, ConversationSummary } from "../lib/types";
+
+const TOOL_LABELS: Record<string, string> = {
+  get_system_status: "Checked system status",
+  get_datetime: "Checked the time",
+  remember: "Saved a memory",
+  search_memory: "Searched memories",
+  list_recent_conversations: "Listed recent chats",
+};
+
+const STATUS_NOTES: Partial<Record<NonNullable<ChatEntry["status"]>, string>> = {
+  cancelled: "Stopped",
+  partial: "Incomplete reply",
+  error: "No reply",
+};
+
+function RouteBadges({ route }: { route: ChatRoute }) {
+  const cost = route.cost_class === "paid" ? "Paid" : route.cost_class === "free" ? "Free" : null;
+  return (
+    <span className="badges" title={route.fallback_reason ? `Fallback: ${route.fallback_reason}` : route.billing_note}>
+      <span className="badge" data-location={route.location}>{route.location === "local" ? "Local" : "Cloud"}</span>
+      <span className="badge">{route.provider_name}</span>
+      <span className="badge badge-model">{route.model}</span>
+      {cost ? <span className="badge" data-cost={route.cost_class}>{cost}</span> : null}
+      {route.fallback_reason ? <span className="badge" data-kind="fallback">Fallback</span> : null}
+    </span>
+  );
+}
+
+function Entry({ entry }: { entry: ChatEntry }) {
+  const streaming = entry.status === "streaming";
+  return (
+    <li className="message" data-role={entry.role} data-kind={entry.kind} data-status={entry.status}>
+      <span className="message-who">
+        {entry.role === "user" ? "You" : "ZORO"}
+        {entry.route ? <RouteBadges route={entry.route} /> : null}
+      </span>
+      {entry.tools?.length ? (
+        <ul className="tool-lines" aria-label="Tools used">
+          {entry.tools.map((t) => (
+            <li key={t.call_id} data-status={t.status}>
+              {TOOL_LABELS[t.name] ?? t.name}
+              {t.status === "running" ? "…" : t.status === "error" ? " (failed)" : ""}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {entry.text || !streaming ? (
+        <p>
+          {entry.text}
+          {streaming ? <span className="cursor" aria-hidden="true" /> : null}
+        </p>
+      ) : (
+        <p className="thinking" aria-label="ZORO is thinking">…</p>
+      )}
+      {entry.status && STATUS_NOTES[entry.status] ? (
+        <span className="message-note">{STATUS_NOTES[entry.status]}</span>
+      ) : null}
+    </li>
+  );
+}
+
+interface HistoryProps {
+  load(): Promise<ConversationSummary[]>;
+  onOpen(id: string): void;
+  onDelete(id: string): Promise<void>;
+}
+
+function History({ load, onOpen, onDelete }: HistoryProps) {
+  const [items, setItems] = useState<ConversationSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+
+  useEffect(() => {
+    load().then(setItems).catch((e: unknown) => setError(String(e)));
+  }, [load]);
+
+  const remove = (id: string) => {
+    onDelete(id)
+      .then(() => setItems((list) => (list ?? []).filter((c) => c.id !== id)))
+      .catch((e: unknown) => setError(String(e)))
+      .finally(() => setConfirming(null));
+  };
+
+  if (error) return <p className="drawer-error" role="alert">{error}</p>;
+  if (items === null) return <p className="empty">Loading conversations…</p>;
+  if (items.length === 0) return <p className="empty">No saved conversations yet.</p>;
+  return (
+    <ul className="history" aria-label="Saved conversations">
+      {items.map((c) => (
+        <li key={c.id}>
+          <button type="button" className="history-open" onClick={() => onOpen(c.id)}>
+            <span>{c.title || "(untitled)"}</span>
+            <span className="setting-hint">
+              {c.message_count} messages · {formatRelativeTime(c.updated_at)}
+            </span>
+          </button>
+          {confirming === c.id ? (
+            <button type="button" className="chip danger" onClick={() => remove(c.id)}>
+              Confirm delete
+            </button>
+          ) : (
+            <button type="button" className="chip" onClick={() => setConfirming(c.id)} aria-label={`Delete ${c.title}`}>
+              Delete
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 interface ConversationPanelProps {
   messages: ChatEntry[];
   online: boolean;
+  busy?: boolean;
   onSend(text: string): boolean;
+  onCancel?(): void;
+  onNew?(): void;
+  history?: HistoryProps;
 }
 
-export function ConversationPanel({ messages, online, onSend }: ConversationPanelProps) {
+export function ConversationPanel({ messages, online, busy = false, onSend, onCancel, onNew, history }: ConversationPanelProps) {
   const [draft, setDraft] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
   const listRef = useRef<HTMLOListElement>(null);
+  const lastText = messages.at(-1)?.text.length ?? 0;
 
   useEffect(() => {
     const list = listRef.current;
     if (list && typeof list.scrollTo === "function") list.scrollTo({ top: list.scrollHeight });
-  }, [messages.length]);
+  }, [messages.length, lastText]);
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
+    if (busy) return;
     if (onSend(draft)) setDraft("");
   };
 
@@ -31,22 +149,40 @@ export function ConversationPanel({ messages, online, onSend }: ConversationPane
 
   return (
     <section className="panel conversation" aria-labelledby="conversation-title">
-      <h2 id="conversation-title" className="panel-title">Conversation</h2>
+      <header className="panel-head">
+        <h2 id="conversation-title" className="panel-title">Conversation</h2>
+        <span className="panel-actions">
+          {history ? (
+            <button type="button" className="chip" aria-pressed={showHistory} onClick={() => setShowHistory((v) => !v)}>
+              History
+            </button>
+          ) : null}
+          {onNew ? (
+            <button type="button" className="chip" disabled={busy} onClick={() => { setShowHistory(false); onNew(); }}>
+              New chat
+            </button>
+          ) : null}
+        </span>
+      </header>
 
-      <ol className="messages" ref={listRef} aria-live="polite">
-        {messages.length === 0 ? (
-          <li className="empty">
-            Type a message below. Voice input arrives in Phase 3, and full answers in Phase 2.
-          </li>
-        ) : (
-          messages.map((m) => (
-            <li key={m.id} className="message" data-role={m.role} data-kind={m.kind}>
-              <span className="message-who">{m.role === "user" ? "You" : "ZORO"}</span>
-              <p>{m.text}</p>
-            </li>
-          ))
-        )}
-      </ol>
+      {showHistory && history ? (
+        <History
+          load={history.load}
+          onDelete={history.onDelete}
+          onOpen={(id) => {
+            setShowHistory(false);
+            history.onOpen(id);
+          }}
+        />
+      ) : (
+        <ol className="messages" ref={listRef} aria-live="polite">
+          {messages.length === 0 ? (
+            <li className="empty">Ask anything in English, हिन्दी or Hinglish. Voice input arrives in Phase 3.</li>
+          ) : (
+            messages.map((m) => <Entry key={m.id} entry={m} />)
+          )}
+        </ol>
+      )}
 
       <form className="composer" onSubmit={submit}>
         <textarea
@@ -56,7 +192,7 @@ export function ConversationPanel({ messages, online, onSend }: ConversationPane
           placeholder={online ? "Message ZORO — English, हिन्दी or Hinglish" : "Waiting for the backend…"}
           aria-label="Message ZORO"
           rows={2}
-          maxLength={4000}
+          maxLength={8000}
           disabled={!online}
         />
         <div className="composer-actions">
@@ -72,9 +208,15 @@ export function ConversationPanel({ messages, online, onSend }: ConversationPane
               <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
             </svg>
           </button>
-          <button type="submit" className="send-button" disabled={!online || draft.trim() === ""}>
-            Send
-          </button>
+          {busy && onCancel ? (
+            <button type="button" className="send-button stop" onClick={onCancel}>
+              Stop
+            </button>
+          ) : (
+            <button type="submit" className="send-button" disabled={!online || draft.trim() === ""}>
+              Send
+            </button>
+          )}
         </div>
       </form>
     </section>

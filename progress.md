@@ -1,6 +1,6 @@
 # ZORO — Progress
 
-_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.6 written)_
+_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.7 written)_
 
 ## How to read this file
 
@@ -24,7 +24,7 @@ separate states:
 | 2.4 Tool registry + Phase 2 tools | ✅ written | ✅ 6 new (`test_tools.py`) | ⏳ not run |
 | 2.5 Context builder, language detection, router, budget guard, orchestrator | ✅ written | ✅ 12 new functions / 18 cases (`test_orchestrator.py`) | ⏳ not run |
 | 2.6 REST + WebSocket streaming protocol | ✅ written | ✅ 9 new (`test_api_p2.py`) + 2 updated (`test_websocket.py`) | ⏳ not run |
-| 2.7 Frontend: streaming chat, AI settings, consent, memories | ⏳ | ⏳ | ⏳ |
+| 2.7 Frontend: streaming chat, AI settings, consent, memories | ✅ written | ✅ 12 new (Vitest: 5 reducer, 7 component) + 1 replaced | ⏳ not run |
 | 2.8 Docs, `verify.ps1 -Live`, live provider tests | ⏳ | ⏳ | ⏳ |
 
 ### 2.1 details
@@ -192,6 +192,29 @@ separate states:
   - The server streams the `chat.*` events from 2.5. `hello` now includes `busy`.
 - **CORS** now allows `PUT`, which key storage needs.
 - **Phase 1 WebSocket test**: it now checks the real path. With no Ollama running, ZORO reports `chat.error` with code `offline` instead of the Phase 1 placeholder text.
+
+### 2.7 details
+
+- **Chat**:
+  - Replies stream in live. The reducer ignores duplicate or out-of-order sequence numbers.
+  - Each reply shows **Local/Cloud, provider, model, Free/Paid and Fallback** badges, plus a line for each tool used.
+  - While a reply streams, a **Stop** button replaces Send.
+  - A reply that's stopped or fails partway is marked as such, and the error appears in red.
+  - **New chat** and **History** buttons open, list and delete saved conversations; deletion needs a confirming click.
+- **Reconnection**: after 3 failed reconnects, the UI asks the shell to re-detect the backend (`refresh_backend`) and reconnects with the new port and token. This is the UI half of audit item R7. Reconnecting also clears a reply that was left marked as live.
+- **AI settings** (inside Settings):
+  - **Mode**: picking any mode other than local-only first shows the **consent dialog**. It lists what gets sent (message, recent chat, relevant memories) and each provider's privacy summary and policy address. Declining changes nothing, and consent can be revoked later.
+  - **Paid models** need a confirmation step. You set the budget there and see this month's usage per provider.
+  - **Local model** name.
+- **Provider cards**:
+  - The key field is a password input that **never holds the key in React state**. It's cleared as soon as you save, and the key goes to the backend once.
+  - You can remove a key or switch a provider on or off. A provider can't be switched on without a key (or, for custom, without a server address).
+  - Custom servers get an address field. You can declare billing and enter prices.
+  - Fast and deep models can be picked from the live list, which shows whether each model is free, paid or has an unknown price.
+  - A **Test connection** button checks the key.
+  - Privacy policy addresses are shown as selectable text, not links, so the app window never navigates away.
+- **Memories**: a searchable list, with a confirming click to delete.
+- **Status bar**: the old `claude` entry is now `Cloud AI`.
 
 ## Phase 1 — Foundation (code complete, not executed)
 

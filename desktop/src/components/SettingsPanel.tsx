@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import { getAutostart, setAutostart } from "../lib/platform";
-import { ASSISTANT_STATES, type AssistantState, type Language, type UserSettings } from "../lib/types";
+import type { AiApi } from "../lib/backend";
+import { ASSISTANT_STATES, type AssistantState, type Language, type SettingsPatch, type UserSettings } from "../lib/types";
+import { AiSettings } from "./AiSettings";
 import { STATE_LABELS } from "./Reactor";
 
 const LANGUAGES: { value: Language; label: string }[] = [
@@ -51,11 +53,12 @@ interface SettingsPanelProps {
   settings: UserSettings | null;
   preview: AssistantState | null;
   onPreview(state: AssistantState | null): void;
-  onChange(patch: Partial<UserSettings>): Promise<void>;
+  onChange(patch: SettingsPatch): Promise<void>;
+  api?: AiApi | null;
   onClose(): void;
 }
 
-export function SettingsPanel({ settings, preview, onPreview, onChange, onClose }: SettingsPanelProps) {
+export function SettingsPanel({ settings, preview, onPreview, onChange, onClose, api = null }: SettingsPanelProps) {
   const [autostart, setAutostartState] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,7 +74,7 @@ export function SettingsPanel({ settings, preview, onPreview, onChange, onClose 
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const apply = (patch: Partial<UserSettings>) => {
+  const apply = (patch: SettingsPatch) => {
     setError(null);
     onChange(patch).catch((e: unknown) => setError(`Could not save: ${String(e)}`));
   };
@@ -138,6 +141,12 @@ export function SettingsPanel({ settings, preview, onPreview, onChange, onClose 
                 </select>
               </label>
             </Group>
+
+            {api ? (
+              <AiSettings settings={settings} api={api} onChange={onChange} />
+            ) : (
+              <p className="setting-hint">AI settings load once the backend is connected.</p>
+            )}
 
             <Group title="Voice · Phase 3">
               <Toggle
