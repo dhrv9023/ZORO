@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from zoro import __version__
-from zoro.memory.settings_store import SettingsPatch, UserSettings
+from zoro.memory.settings_store import InvalidSettings, SettingsPatch, UserSettings
 from zoro.security.tokens import require_token
 from zoro.services import Services
 from zoro.system.telemetry import SystemMetrics
@@ -46,5 +46,15 @@ def get_settings(svc: Services = Depends(services)) -> UserSettings:
 
 
 @protected.patch("/settings")
-def patch_settings(patch: SettingsPatch, svc: Services = Depends(services)) -> UserSettings:
-    return svc.settings.update(patch)
+async def patch_settings(patch: SettingsPatch, svc: Services = Depends(services)) -> UserSettings:
+    current = await svc.db.run(svc.settings.get)
+    if patch.ai_mode not in (None, "local_only") and current.cloud_consent_at is None:
+        raise HTTPException(409, "Cloud use needs your consent first (POST /api/ai/cloud-consent)")
+    try:
+        updated = await svc.db.run(svc.settings.update, patch)
+    except InvalidSettings as exc:
+        raise HTTPException(422, str(exc)) from None
+    if patch.local_model is not None:
+        svc.health.invalidate_ollama()
+        await svc.providers.invalidate("ollama")
+    return updated

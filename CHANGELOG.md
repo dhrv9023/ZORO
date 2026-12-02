@@ -37,6 +37,16 @@ All notable changes to ZORO are documented here. Format: [Keep a Changelog](http
 - Budget guard: a worst-case check before every request and tool round, with actual cost recorded afterwards.
 - Orchestrator: one turn at a time, first-chunk/gap/turn timeouts, fallback only before any output, up to 4 tool rounds, cancellation, ~50 ms text batching, and `chat.*` events.
 
+### Added (2.6)
+- REST: conversations, memories, providers (preferences, live models with cost class, connection test), write-only keys, cloud consent, and usage.
+- WebSocket: `chat.message` and `chat.cancel` from the client; streamed `chat.start`, `chat.route`, `chat.delta`, `chat.tool`, `chat.done` and `chat.error` from the server.
+
+### Changed (2.6)
+- Switching to a cloud AI mode without recorded consent now returns 409.
+- Validation errors (422) no longer include submitted values.
+- The WebSocket no longer waits for a reply to finish before reading the next message.
+- The Phase 1 placeholder chat reply is removed.
+
 ### Changed (2.1)
 - Event bus: events can be non-droppable. A window that overflows on them is disconnected rather than silently losing data.
 - `state` events are non-droppable.

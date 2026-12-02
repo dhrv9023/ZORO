@@ -1,6 +1,6 @@
 # ZORO — Progress
 
-_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.5 written)_
+_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.6 written)_
 
 ## How to read this file
 
@@ -23,7 +23,7 @@ separate states:
 | 2.3 Conversation + memory storage, usage ledger, retention | ✅ written | ✅ 10 new functions / 20 cases (`test_storage.py`) | ⏳ not run |
 | 2.4 Tool registry + Phase 2 tools | ✅ written | ✅ 6 new (`test_tools.py`) | ⏳ not run |
 | 2.5 Context builder, language detection, router, budget guard, orchestrator | ✅ written | ✅ 12 new functions / 18 cases (`test_orchestrator.py`) | ⏳ not run |
-| 2.6 REST + WebSocket streaming protocol | ⏳ | ⏳ | ⏳ |
+| 2.6 REST + WebSocket streaming protocol | ✅ written | ✅ 9 new (`test_api_p2.py`) + 2 updated (`test_websocket.py`) | ⏳ not run |
 | 2.7 Frontend: streaming chat, AI settings, consent, memories | ⏳ | ⏳ | ⏳ |
 | 2.8 Docs, `verify.ps1 -Live`, live provider tests | ⏳ | ⏳ | ⏳ |
 
@@ -158,6 +158,40 @@ separate states:
   - **Cancellation** saves the partial text as `cancelled`. An error after output saves it as `partial`.
   - **State**: assistant state moves through thinking, executing, idle, and error, which resets to idle after 8 s.
   - **Events**: `chat.start`, `chat.route` (provider, model, local/cloud, cost class, fallback reason), `chat.delta`, `chat.tool`, `chat.done` (status, tokens, cost) and `chat.error`.
+
+### 2.6 details
+
+- **REST** (all need the per-launch token):
+  - **Conversations**:
+    - `GET /api/conversations`
+    - `GET /api/conversations/{id}/messages`
+    - `DELETE /api/conversations/{id}`: refused with 409 while a reply is streaming.
+  - **Memories**:
+    - `GET /api/memories?q=`
+    - `POST /api/memories`: refuses anything that looks secret.
+    - `PATCH /api/memories/{id}` and `DELETE /api/memories/{id}`
+  - **Providers**:
+    - `GET /api/ai/providers`: catalog, privacy summary and link, key *status*, prefs and availability.
+    - `PATCH /api/ai/providers/{id}`
+    - `GET /api/ai/providers/{id}/models`: live list with each model's cost class and prices.
+    - `POST /api/ai/providers/{id}/test`: lists models only, so no conversation content is sent.
+  - **Keys** (`PUT` / `DELETE /api/ai/keys/{id}`):
+    - **Write-only**: the body is the plain key, max 1 KB.
+    - The response is only `{configured, source}`. A key is never returned, logged or echoed.
+  - **Consent and usage**:
+    - `POST /api/ai/cloud-consent` (`{"accept": true}`) records consent.
+    - `DELETE /api/ai/cloud-consent` revokes it and returns ZORO to `local_only`.
+    - `GET /api/ai/usage` returns this month's usage, budget, remaining amount and the allow-paid flag.
+  - **`PATCH /api/settings`**:
+    - Returns **409** if you switch to a cloud mode before giving consent.
+    - Changing the local model refreshes the Ollama health check and adapter.
+- **Validation errors (422)** never include the submitted values, so a mistyped key can't be echoed back.
+- **WebSocket**:
+  - The client sends `chat.message {id, text, conversation_id?}` (text up to 8,000 characters) and `chat.cancel {id?}`.
+  - Turns run as background tasks, so the socket keeps reading. This fixes the Phase 1 audit item R6 (chat handling blocked the socket). A second message during a reply gets `chat.error {code: "busy"}`.
+  - The server streams the `chat.*` events from 2.5. `hello` now includes `busy`.
+- **CORS** now allows `PUT`, which key storage needs.
+- **Phase 1 WebSocket test**: it now checks the real path. With no Ollama running, ZORO reports `chat.error` with code `offline` instead of the Phase 1 placeholder text.
 
 ## Phase 1 — Foundation (code complete, not executed)
 

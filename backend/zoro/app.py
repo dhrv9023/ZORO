@@ -8,11 +8,13 @@ from contextlib import asynccontextmanager
 
 import psutil
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from zoro import __version__
-from zoro.api import routes, ws
+from zoro.api import ai_routes, routes, ws
 from zoro.config import AppConfig
+from zoro.intelligence.orchestrator import Orchestrator
 from zoro.intelligence.registry import ProviderFactory
 from zoro.memory.retention import retention_loop
 from zoro.security.keystore import KeyringBackend
@@ -33,6 +35,7 @@ def create_app(
         svc = Services.create(config, keyring_backend, provider_factory)
         await svc.db.run(svc.keys.register_all)
         app.state.services = svc
+        app.state.orchestrator = orchestrator = Orchestrator(svc)
         tasks = [
             asyncio.create_task(svc.metrics.run(), name="metrics"),
             asyncio.create_task(
@@ -54,6 +57,7 @@ def create_app(
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            await orchestrator.aclose()
             await svc.providers.aclose()
             svc.db.close()
             log.info("ZORO backend stopped")
@@ -63,12 +67,14 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.allowed_origins,
-        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
     app.include_router(routes.public)
     app.include_router(routes.protected)
+    app.include_router(ai_routes.router)
     app.include_router(ws.router)
+    app.add_exception_handler(RequestValidationError, ai_routes.validation_error_handler)
     return app
 
 

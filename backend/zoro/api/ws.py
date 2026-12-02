@@ -9,16 +9,14 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from zoro import __version__
 from zoro.core.events import OVERFLOW_EVENT, Event, offer
+from zoro.intelligence.orchestrator import Busy, Orchestrator
 from zoro.security.tokens import tokens_match
 from zoro.services import Services
 
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-PHASE1_CHAT_NOTICE = (
-    "Message received. My reasoning engine isn't connected yet — Claude and Ollama "
-    "integration arrives in Phase 2, so I can't answer this properly today."
-)
+MAX_CHAT_CHARS = 8000
 
 
 class PingMessage(BaseModel):
@@ -26,8 +24,9 @@ class PingMessage(BaseModel):
 
 
 class ChatPayload(BaseModel):
-    id: str = Field(min_length=1, max_length=64)
-    text: str = Field(min_length=1, max_length=4000)
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+    text: str = Field(min_length=1, max_length=MAX_CHAT_CHARS)
+    conversation_id: str | None = Field(default=None, max_length=64)
 
 
 class ChatMessage(BaseModel):
@@ -35,7 +34,16 @@ class ChatMessage(BaseModel):
     data: ChatPayload
 
 
-ClientMessage = Annotated[PingMessage | ChatMessage, Field(discriminator="type")]
+class CancelPayload(BaseModel):
+    id: str | None = Field(default=None, max_length=64)
+
+
+class CancelMessage(BaseModel):
+    type: Literal["chat.cancel"]
+    data: CancelPayload = Field(default_factory=CancelPayload)
+
+
+ClientMessage = Annotated[PingMessage | ChatMessage | CancelMessage, Field(discriminator="type")]
 _client_message = TypeAdapter(ClientMessage)
 
 
@@ -47,6 +55,7 @@ def origin_allowed(origin: str | None, allowed: list[str]) -> bool:
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
     svc: Services = ws.app.state.services
+    orchestrator: Orchestrator = ws.app.state.orchestrator
     expected: str = ws.app.state.api_token
     if not origin_allowed(ws.headers.get("origin"), svc.config.allowed_origins):
         log.warning("Rejected WebSocket from origin %r", ws.headers.get("origin"))
@@ -68,6 +77,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                 "version": __version__,
                 "state": svc.state.current.model_dump(mode="json"),
                 "metrics": latest.model_dump(mode="json") if latest else None,
+                "busy": orchestrator.busy,
             },
         },
     )
@@ -76,7 +86,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
     try:
         while True:
             raw = await ws.receive_text()
-            reply = handle_client_message(raw)
+            reply = handle_client_message(raw, orchestrator)  # never blocks: turns run as tasks
             if reply is not None:
                 offer(queue, reply)
     except WebSocketDisconnect:
@@ -100,15 +110,20 @@ async def _pump(ws: WebSocket, queue: asyncio.Queue[Event]) -> None:
         pass  # socket closed; the receive loop handles cleanup
 
 
-def handle_client_message(raw: str) -> dict[str, Any] | None:
+def handle_client_message(raw: str, orchestrator: Orchestrator) -> dict[str, Any] | None:
     try:
         message = _client_message.validate_json(raw)
     except ValidationError as exc:
         return {"type": "error", "data": {"message": f"Invalid message: {exc.error_count()} error(s)"}}
     if isinstance(message, PingMessage):
         return {"type": "pong"}
+    if isinstance(message, CancelMessage):
+        orchestrator.cancel(message.data.id)
+        return None
     log.info("Chat message received (%d chars)", len(message.data.text))
-    return {
-        "type": "chat.response",
-        "data": {"reply_to": message.data.id, "text": PHASE1_CHAT_NOTICE, "kind": "system"},
-    }
+    try:
+        orchestrator.start(message.data.id, message.data.text, message.data.conversation_id)
+    except Busy as exc:
+        return {"type": "chat.error", "data": {"id": message.data.id, "code": "busy", "message": str(exc),
+                                               "partial": False}}
+    return None

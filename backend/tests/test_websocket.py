@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from tests.conftest import ORIGIN, TOKEN
-from zoro.api.ws import PHASE1_CHAT_NOTICE, handle_client_message
+from zoro.api.ws import handle_client_message
 
 
 def _receive_until(ws, event_type: str, limit: int = 50) -> dict:  # type: ignore[no-untyped-def]
@@ -42,9 +42,12 @@ def test_hello_ping_and_chat(client: TestClient) -> None:
         ws.send_json({"type": "ping"})
         _receive_until(ws, "pong")
 
+        # No Ollama in tests (it points at a closed port): the real path must report it honestly.
         ws.send_json({"type": "chat.message", "data": {"id": "m1", "text": "Zoro, kya haal hai?"}})
-        reply = _receive_until(ws, "chat.response")
-        assert reply["data"] == {"reply_to": "m1", "text": PHASE1_CHAT_NOTICE, "kind": "system"}
+        start = _receive_until(ws, "chat.start")
+        assert start["data"]["id"] == "m1" and start["data"]["language"] == "hinglish"
+        error = _receive_until(ws, "chat.error", limit=200)
+        assert error["data"]["id"] == "m1" and error["data"]["code"] == "offline"
 
 
 def test_streams_metrics(client: TestClient) -> None:
@@ -55,7 +58,7 @@ def test_streams_metrics(client: TestClient) -> None:
 
 def test_invalid_messages_return_errors() -> None:
     for raw in ("not json", '{"type": "unknown"}', '{"type": "chat.message", "data": {"id": "x"}}'):
-        reply = handle_client_message(raw)
+        reply = handle_client_message(raw, None)  # type: ignore[arg-type]
         assert reply is not None and reply["type"] == "error"
-    too_long = '{"type": "chat.message", "data": {"id": "x", "text": "' + "a" * 4001 + '"}}'
-    assert handle_client_message(too_long)["type"] == "error"  # type: ignore[index]
+    too_long = '{"type": "chat.message", "data": {"id": "x", "text": "' + "a" * 8001 + '"}}'
+    assert handle_client_message(too_long, None)["type"] == "error"  # type: ignore[arg-type,index]
