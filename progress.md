@@ -14,6 +14,24 @@ separate states:
 
 **Nothing in this repository has been executed yet.** No test has passed, because none has run.
 
+## Phase 3 — Voice intelligence
+
+Backend tests for Phase 3 are executed on the office laptop in a throwaway virtual environment
+**outside the repository** (Python 3.13, project dependencies only, no audio/GPU/model packages).
+That checks logic against fakes. It says nothing about microphones, speakers, CUDA, faster-whisper,
+Piper or openWakeWord, which only the Victus can verify.
+
+| Milestone | Code | Tests written | Executed (office, fakes only) |
+|---|---|---|---|
+| 3.1 Voice architecture: state machine, interfaces, settings, schemas, fakes | ✅ written | ✅ `test_voice_foundation.py` | see "Execution log" below |
+
+### Execution log (office laptop, scratch venv, fakes only)
+
+- **Baseline before Phase 3:** 1 Phase 2 backend test failed, all others passed (`test_settings_patch_rules`:
+  `SettingsPatch` did not reject duplicate provider orders). Fixed in 3.1. `ruff` reports 70
+  line-length errors and `mypy --strict` reports 56 errors in Phase 2 code; those are NOT fixed
+  here (not part of this phase) and `verify.ps1` will fail on them until they are.
+
 ## Phase 2 — AI brain
 
 | Milestone | Code | Tests written | Tests executed |

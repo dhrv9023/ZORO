@@ -20,8 +20,57 @@ Language = Literal["auto", "en", "hi", "hinglish"]
 AiMode = Literal["local_only", "auto", "cloud_preferred", "pinned"]
 ModelName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:/@\-]{1,120}$")]
 
+# Phase 3: voice
+VoiceMode = Literal["push_to_talk", "continuous", "wake_word"]
+VoiceLanguage = Literal["inherit", "auto", "en", "hi", "hinglish"]
+SttModelSize = Literal["tiny", "base", "small", "medium"]
+SttDevice = Literal["auto", "cpu", "cuda"]
+SttCompute = Literal["auto", "int8", "int8_float16", "float16"]
+SttQuality = Literal["fast", "balanced", "accurate"]
+VadSensitivity = Literal["low", "medium", "high"]
+CaptureRate = Literal[16000, 32000, 48000]
+# A device is stored by name: PortAudio indices change when devices are plugged in or removed.
+DeviceName = Annotated[str, StringConstraints(min_length=1, max_length=200, pattern=r"^[^\x00-\x1f]+$")]
+VoiceId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._\-]{1,120}$")]
+EngineId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_\-]{1,32}$")]
+Shortcut = Annotated[
+    str,
+    StringConstraints(pattern=r"^(?:(?:Ctrl|Alt|Shift|Meta)\+){0,3}(?:Space|F(?:[1-9]|1[0-2])|[A-Za-z0-9])$"),
+]
+ModelPath = Annotated[str, StringConstraints(min_length=1, max_length=500, pattern=r"^[^\x00-\x1f]+\.onnx$")]
+
 # Settings the user may not change through PATCH /api/settings.
 INTERNAL_KEYS = frozenset({"cloud_consent_at"})
+
+VOICE_SETTING_KEYS = (
+    "microphone_enabled",
+    "wake_word_on_startup",
+    "voice_mode",
+    "voice_input_device",
+    "voice_output_device",
+    "voice_ptt_shortcut",
+    "voice_language",
+    "voice_stt_model",
+    "voice_stt_device",
+    "voice_stt_compute",
+    "voice_stt_quality",
+    "voice_capture_rate",
+    "voice_silence_ms",
+    "voice_max_record_s",
+    "voice_vad_sensitivity",
+    "voice_conversation_timeout_s",
+    "voice_barge_in",
+    "voice_auto_send",
+    "voice_speak_typed",
+    "voice_tts_engine",
+    "voice_tts_voice",
+    "voice_hinglish_voice",
+    "voice_tts_speed",
+    "voice_volume",
+    "voice_wake_model_path",
+    "voice_wake_sensitivity",
+    "voice_wake_cooldown_s",
+)
 
 
 def _check_order(value: list[CloudProviderId]) -> list[CloudProviderId]:
@@ -51,13 +100,44 @@ class UserSettings(BaseModel):
     pinned_model: ModelName | None = None
     history_retention_days: int = Field(default=90, ge=1, le=3650)
 
+    # Phase 3: voice. `microphone_enabled` is the master switch and the user's explicit consent
+    # to open the microphone; nothing listens while it is off.
+    voice_mode: VoiceMode = "push_to_talk"
+    voice_input_device: DeviceName | None = None
+    voice_output_device: DeviceName | None = None
+    voice_ptt_shortcut: Shortcut = "Ctrl+Shift+Space"
+    voice_language: VoiceLanguage = "inherit"
+    voice_stt_model: SttModelSize = "small"
+    voice_stt_device: SttDevice = "auto"
+    voice_stt_compute: SttCompute = "auto"
+    voice_stt_quality: SttQuality = "balanced"
+    voice_capture_rate: CaptureRate = 16000
+    voice_silence_ms: int = Field(default=900, ge=300, le=5000)
+    voice_max_record_s: int = Field(default=30, ge=3, le=120)
+    voice_vad_sensitivity: VadSensitivity = "medium"
+    voice_conversation_timeout_s: int = Field(default=30, ge=5, le=300)
+    voice_barge_in: bool = False
+    voice_auto_send: bool = True
+    voice_speak_typed: bool = False
+    voice_tts_engine: EngineId = "piper"
+    voice_tts_voice: VoiceId | None = None
+    voice_hinglish_voice: Literal["english", "hindi"] = "english"
+    voice_tts_speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    voice_volume: float = Field(default=0.8, ge=0.0, le=1.0)
+    voice_wake_model_path: ModelPath | None = None
+    voice_wake_sensitivity: float = Field(default=0.5, ge=0.0, le=1.0)
+    voice_wake_cooldown_s: float = Field(default=2.0, ge=0.5, le=30.0)
+
     @field_validator("fast_order", "deep_order")
     @classmethod
     def unique_order(cls, value: list[CloudProviderId]) -> list[CloudProviderId]:
         return _check_order(value)
 
 
-_NULLABLE_PATCH_KEYS = frozenset({"pinned_provider", "pinned_model"})
+_NULLABLE_PATCH_KEYS = frozenset(
+    {"pinned_provider", "pinned_model", "voice_input_device", "voice_output_device",
+     "voice_tts_voice", "voice_wake_model_path"}
+)
 
 
 class SettingsPatch(BaseModel):
@@ -77,6 +157,37 @@ class SettingsPatch(BaseModel):
     pinned_provider: ProviderId | None = None
     pinned_model: ModelName | None = None
     history_retention_days: int | None = Field(default=None, ge=1, le=3650)
+
+    voice_mode: VoiceMode | None = None
+    voice_input_device: DeviceName | None = None
+    voice_output_device: DeviceName | None = None
+    voice_ptt_shortcut: Shortcut | None = None
+    voice_language: VoiceLanguage | None = None
+    voice_stt_model: SttModelSize | None = None
+    voice_stt_device: SttDevice | None = None
+    voice_stt_compute: SttCompute | None = None
+    voice_stt_quality: SttQuality | None = None
+    voice_capture_rate: CaptureRate | None = None
+    voice_silence_ms: int | None = Field(default=None, ge=300, le=5000)
+    voice_max_record_s: int | None = Field(default=None, ge=3, le=120)
+    voice_vad_sensitivity: VadSensitivity | None = None
+    voice_conversation_timeout_s: int | None = Field(default=None, ge=5, le=300)
+    voice_barge_in: bool | None = None
+    voice_auto_send: bool | None = None
+    voice_speak_typed: bool | None = None
+    voice_tts_engine: EngineId | None = None
+    voice_tts_voice: VoiceId | None = None
+    voice_hinglish_voice: Literal["english", "hindi"] | None = None
+    voice_tts_speed: float | None = Field(default=None, ge=0.5, le=2.0)
+    voice_volume: float | None = Field(default=None, ge=0.0, le=1.0)
+    voice_wake_model_path: ModelPath | None = None
+    voice_wake_sensitivity: float | None = Field(default=None, ge=0.0, le=1.0)
+    voice_wake_cooldown_s: float | None = Field(default=None, ge=0.5, le=30.0)
+
+    @field_validator("fast_order", "deep_order")
+    @classmethod
+    def unique_order(cls, value: list[CloudProviderId] | None) -> list[CloudProviderId] | None:
+        return None if value is None else _check_order(value)
 
     def changes(self) -> dict[str, Any]:
         """Explicitly set fields; null is only honoured for fields that may be cleared."""
