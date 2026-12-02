@@ -14,8 +14,9 @@ This document is the source of truth for how ZORO is put together. Sections mark
    as not yet available. No mock data is ever shown as real.
 2. **The LLM never executes directly.** Models propose tool calls. A registered tool layer
    validates them, checks permissions, executes them, and verifies the result.
-3. **Local-first, cloud-when-useful.** Ollama handles cheap or offline work. Claude handles
-   reasoning that needs to be right.
+3. **Local-first, cloud by explicit choice.** The default is `local_only` (Ollama). Cloud providers
+   (Groq, Gemini, OpenRouter, Claude, custom) are all optional and need a key, a per-provider switch
+   and recorded consent. Paid use needs a separate opt-in and is held to a monthly budget.
 4. **Fits the hardware.** 4 GB of VRAM is the binding constraint. Every model choice is sized to it.
 5. **Loopback only.** The backend binds to `127.0.0.1` and requires a per-launch token.
    Nothing listens on the network.
@@ -91,15 +92,19 @@ ZORO is **written** on the office machine and **built, run and tested** on the h
 | Google Calendar / Gmail APIs | Free within personal quotas |
 | Weather (Open-Meteo) | Free, no key |
 
-Claude pricing (per million tokens, input/output): **Claude Opus 5.5 `claude-opus-5-5`: $4 / $20**.
-**Claude Haiku 5.5 `claude-haiku-5-5`: $0.10 / $0.50**.
+Claude pricing (per million tokens, input/output, Anthropic list prices checked 2026-12-02):
+**Opus 5.5: $4 / $20**, **Sonnet 5.5: $2 / $10**, **Haiku 5.5: $0.10 / $0.50**, **Fable 5.2: $8 / $40**.
+These four are the only prices built into ZORO (`intelligence/pricing.py`). OpenRouter prices come
+from its live model list. Any other paid model needs prices you enter, or it is blocked.
 
-Indicative monthly cost for a personal assistant: 50 Claude requests a day at about 6K input and
-800 output tokens each, on Opus 5.5 with prompt caching on the stable system prompt and tool
-list. That comes to about $40–55 a month. Most cheap traffic (intent classification, small talk)
-goes to the local Qwen model or to Haiku 5.5, which costs well under $1 a month at this volume.
-Phase 2 adds a monthly budget guard that tracks `usage` from every response and switches to local
-models when the budget is reached.
+**Default cost is $0.** The default mode is `local_only`. Groq and Gemini are used on their free
+tiers, and OpenRouter defaults to `:free` models. Paid calls need `allow_paid` (off by default)
+and are checked before every request against `monthly_budget_usd` (default $5), using this month's
+spend plus the request's worst-case cost.
+
+For reference: 50 Claude requests a day at about 6K input and 800 output tokens each would cost
+around $40–55 a month on Opus 5.5 with prompt caching, but well under $1 a month on Haiku 5.5.
+A $5 budget therefore suits Haiku-class models.
 
 ---
 
@@ -120,18 +125,18 @@ models when the budget is reached.
 │                         ZORO Backend (Python, FastAPI)                            │
 │                                                                                   │
 │  api/        REST routes, WebSocket hub, auth                                     │
-│  core/       state machine, event bus, (P2) orchestrator, planner, verifier       │
-│  intelligence/ (P2) model router, Claude client, Ollama client, prompts           │
+│  core/       state machine, event bus                                             │
+│  intelligence/ (P2) router, budget, orchestrator, 6 provider adapters, prompts    │
 │  voice/      (P3) audio I/O, wake word, push-to-talk, STT, TTS                    │
-│  memory/     SQLite database, settings store, (P2) conversations, long-term memory│
-│  execution/  (P4) tool registry, Windows/app/file/browser/terminal tools          │
+│  memory/     SQLite, settings, (P2) conversations, memories (FTS5), usage ledger  │
+│  execution/  (P2) tool registry, routine tools; (P4) Windows/app/file/browser     │
 │  personal/   (P5) calendar, gmail, weather, reminders, briefings                  │
-│  security/   API token, log redaction, (P4) permissions, audit, emergency stop    │
+│  security/   token, redaction, (P2) keystore, secret filter; (P4) permissions     │
 │  system/     health monitor, hardware telemetry                                   │
 └───────────────────────────────────────────────────────────────────────────────────┘
           │ SQLite (%LOCALAPPDATA%\ZORO\data\zoro.db)       │ HTTP
           ▼                                                 ▼
-     local storage                                   Ollama :11434 / Claude API
+     local storage                Ollama :11434 / Groq · Gemini · OpenRouter · Claude
 ```
 
 ### 3.1 Runtime layout on disk
@@ -167,23 +172,46 @@ Override the location with `ZORO_DATA_DIR`.
 - *(P2)* `orchestrator.py`: request → intent → plan → tool calls → verification → response.
 - *(P2)* `context.py`: assembles the working context: recent turns, relevant memories, active project, time and locale.
 
-### C. Intelligence (`backend/zoro/intelligence/`), Phase 2
+### C. Intelligence (`backend/zoro/intelligence/`) **(implemented: Phase 2)**
 
-- **Model router.** Rules first, then a cheap classifier:
-  - Local Qwen 2.5 3B handles greetings and small talk, intent classification, slot extraction
-    (time, app name), and simple system questions ("how much RAM is free").
-  - Claude Opus 5.5 handles multi-step plans, tool selection with three or more tools, analysis
-    of documents, email or projects, and anything where the local model's confidence is low.
-  - When offline or Claude is unavailable, everything goes to local, and the user is told when an
-    answer may be weaker.
-- **Claude client.** Official `anthropic` Python SDK, streaming, adaptive thinking, and tool use
-  with `strict: true`. Uses the server-side refusal `fallbacks` and prompt caching on the system
-  prompt and tool definitions. The API key is read from Windows Credential Manager or the environment, never sent to the UI and never logged.
-- **Ollama client.** `/api/chat` with `keep_alive` management for VRAM.
-- **Multilingual handling.** The user's text goes to the model unchanged: Devanagari, Roman Hindi
-  or mixed. The system prompt tells ZORO to reply in the user's language and script. A
-  lightweight detector (script ratio plus a Roman-Hindi lexicon) sets `language` on each turn for
-  TTS voice routing and analytics. Nothing is translated to English internally.
+- **Providers** (`providers/`): six adapters share one streaming interface (`TextDelta`, `ToolCall`, `Usage` and `Finished` events) and one error taxonomy.
+  - **Ollama**: native `/api/chat` with NDJSON streaming, `num_ctx` 8192 and `keep_alive`. Only one request runs at a time, because of the 4 GB of VRAM.
+  - **Groq, OpenRouter and custom OpenAI-compatible servers**: the official `openai` SDK.
+  - **Gemini**: `google-genai`, with automatic function calling off and thought signatures preserved.
+  - **Claude**: the official `anthropic` SDK. The system prompt is cached and tools use `strict` mode. There is no `thinking` parameter (current models choose it themselves) and no server-side `fallbacks` (they would bypass the budget rules).
+  - **Fake**: a scripted provider for tests.
+- **Every provider is optional.** Cloud providers need a key, a per-provider switch, and consent recorded in the app. A key alone never enables anything.
+- **Model choice** (`model_select.py`): your explicit model always wins. Otherwise a model is picked from the provider's **live** model list. No model ID is hardcoded. OpenRouter picks only `:free` models by default.
+- **Pricing** (`pricing.py`) classes every call as `free`, `paid` or `unknown`:
+  - Built-in prices are Anthropic's list prices only, checked 2026-12-02.
+  - OpenRouter prices come from its live model list.
+  - Groq and Gemini are assumed to be on their free tiers unless you declare them paid.
+  - Custom endpoints are `unknown` until you declare them.
+  - `unknown` is never called.
+- **Router** (`router.py`), by mode:
+  - `local_only`: Ollama only. This is the default.
+  - `auto`: fast questions go local, then cloud; deep questions go cloud, then local.
+  - `cloud_preferred`: cloud, then local.
+  - `pinned`: the pinned provider, then local.
+- **Paid rules**: a paid model can only be the first candidate, and only with `allow_paid`. If any free provider was skipped because it was failing, there are no paid candidates at all. A failure therefore never silently moves the user to a paid provider.
+- **Budget guard** (`budget.py`): before every request, including each tool round, it checks this month's paid spend plus the worst-case cost of the request against `monthly_budget_usd` (default $5). Actual cost goes to `usage_ledger`.
+- **Circuit breaker**:
+  - 3 consecutive transient failures pause a provider for 60 s.
+  - A rate limit pauses it for `retry-after`.
+  - A rejected key disables it until the key changes.
+- **Orchestrator** (`orchestrator.py`):
+  - Runs one turn at a time.
+  - Timeouts: the first output within 90 s (local, including model load) or 30 s (cloud); gaps under 45 s; 240 s per turn.
+  - Falls back to the next candidate **only before any text has streamed or any tool has run**.
+  - Up to 4 tool rounds.
+  - Cancelling keeps the partial text, saved as `cancelled`.
+  - Text is batched about every 50 ms with sequence numbers.
+- **Language** (`language.py`):
+  - At least 30% Devanagari characters means Hindi.
+  - Roman Hindi is recognised from strong and weak word lists.
+  - A fixed language in Settings overrides detection.
+  - The model replies in the user's script, and nothing is translated internally.
+- **Context**: a system prompt that never changes (so it can be cached) and states honestly what ZORO can't do yet, plus a per-turn block with time, reply language, model location and up to 5 relevant memories. History is limited to about 4K tokens for the local model and 24K for cloud models.
 
 ### D. Voice (`backend/zoro/voice/`), Phase 3
 
@@ -197,15 +225,22 @@ reactor's listening and speaking animations.
 
 - **(implemented)** `database.py`: a SQLite connection with WAL and versioned migrations (`PRAGMA user_version`).
 - **(implemented)** `settings_store.py`: validated, typed user settings.
-- *(P2)* `conversations`, `messages`: short-term conversation history with configurable retention.
-- *(P2)* `memories`: durable facts with `kind` (preference | project | decision | event), `source` and `confidence`, retrieved by keyword (FTS5) first and by embeddings later.
+- **(implemented, P2)** `conversations.py`: conversation and message history with provider, model, local/cloud and tool summary on each reply. API-key-shaped text is masked before storage.
+- **(implemented, P2)** `memories.py`: durable facts (`fact` | `preference` | `note`, source `assistant` | `user`) with FTS5 **trigram** search, so substrings match in English, Devanagari and Roman Hindi. Anything that looks secret is refused, at most 500 characters each and 2,000 in total. Embedding search may come later.
+- **(implemented, P2)** `usage.py`: the usage ledger behind the monthly paid-spend budget.
+- **(implemented, P2)** `provider_settings.py`: per-provider preferences. `retention.py` purges conversations older than `history_retention_days` (default 90) every 6 hours.
 - *(P5)* `tasks`, `reminders`, `projects`.
 - Secrets are **never** stored here. Credentials go to Windows Credential Manager via `keyring`.
 
-### F. Execution (`backend/zoro/execution/`), Phase 4
+### F. Execution (`backend/zoro/execution/`): registry in Phase 2, computer control in Phase 4
 
-- **Tool registry.** Every tool declares a name, a JSON schema, a risk level (`routine` |
-  `sensitive` | `destructive`), a timeout and a `verify()` function.
+- **(implemented, P2)** `registry.py`: each tool has a Pydantic argument model (extra fields forbidden), a
+  strict JSON schema (all arguments required, no extra properties), a risk level and a timeout.
+  **Phase 2 accepts only `routine` tools.** Registering anything else raises an error. Errors never
+  echo argument values, and the log records only the tool name, success and duration.
+- **(implemented, P2)** Tools: `get_system_status`, `get_datetime`, `remember`, `search_memory`,
+  `list_recent_conversations`. None of them run shell commands, run code, write files or control apps.
+- *(P4)* Every tool will also declare a `verify()` function, and riskier levels (`sensitive` | `destructive`) will be added.
 - The LLM can only call registered tools. There is no raw shell tool. A `run_command` tool runs
   only allow-listed command templates.
 - Planned tools: launch app, open URL, search files, read file (allow-listed roots), move/rename
@@ -226,6 +261,14 @@ Windows toast notifications.
 - **(implemented)** Origin allow-list for CORS and WebSocket. The bind is restricted to loopback
   (anything else is rejected at config load). Uvicorn access logging is off, so tokens in query
   strings are never written.
+- **(implemented, P2)** `keystore.py`: provider keys live in Windows Credential Manager (`keyring`, service
+  `ZORO`), with environment-variable or `.env` overrides. Keys are **write-only** over the API
+  (`PUT /api/ai/keys/{id}` returns only `{configured, source}`). They are registered with the
+  redactor before use and never appear in the UI state, the database, WebSocket events or logs.
+  Validation errors (422) never include the submitted values.
+- **(implemented, P2)** `secret_filter.py`: detects keys and tokens, private keys, password and PIN phrases in English and Hindi, card numbers that pass the Luhn check, and 12-digit ID numbers.
+  Such text is refused as a memory and masked in stored chat.
+- **(implemented, P2)** Cloud consent: cloud AI modes return 409 until the user accepts the consent dialog, which shows each provider's privacy summary. Revoking consent returns ZORO to `local_only`.
 - *(P4)* Permission policy (auto / ask / always-confirm per risk level), an append-only audit
   log, an emergency stop (a global hotkey plus a UI button that cancels running tools and
   silences voice), and execution timeouts.
@@ -234,8 +277,8 @@ Windows toast notifications.
 
 Real CPU, memory, disk (system drive), battery, uptime and backend-process telemetry via `psutil`.
 On NVIDIA machines it also reads GPU utilisation, VRAM and temperature via `nvidia-smi`. Component
-health covers the database, Ollama reachability and version, whether the Claude API key is
-configured, and the voice engine (reported as not implemented).
+health covers the database, Ollama (reachable, and whether the configured model is pulled), cloud AI
+(off in `local_only`, otherwise the current mode), and the voice engine (reported as not implemented).
 
 ---
 
@@ -263,19 +306,39 @@ configured, and the voice engine (reported as not implemented).
 | GET | `/api/status` | Assistant state plus component health |
 | GET | `/api/system/metrics` | Latest telemetry snapshot |
 | GET | `/api/settings` | User settings |
-| PATCH | `/api/settings` | Partial update. Unknown keys and invalid values are rejected with 422 |
+| PATCH | `/api/settings` | Partial update. Unknown keys and invalid values return 422. A cloud `ai_mode` without consent returns **409** |
+| GET | `/api/conversations` | Conversation list (title, updated time, message count) |
+| GET / DELETE | `/api/conversations/{id}[/messages]` | Messages / delete (409 while a reply is streaming) |
+| GET / POST | `/api/memories[?q=]` | List or search / add (refuses anything that looks secret) |
+| PATCH / DELETE | `/api/memories/{id}` | Edit / delete |
+| GET | `/api/ai/providers` | Catalog, privacy summary and link, key **status**, preferences, availability |
+| PATCH | `/api/ai/providers/{id}` | Enable, models, declared billing and prices, custom base URL |
+| GET | `/api/ai/providers/{id}/models` | Live model list with each model's cost class and prices |
+| POST | `/api/ai/providers/{id}/test` | Lists models to check the key. Sends no conversation content |
+| PUT / DELETE | `/api/ai/keys/{id}` | **Write-only** key (plain-text body, max 1 KB). Returns `{configured, source}` |
+| POST / DELETE | `/api/ai/cloud-consent` | Record consent (`{"accept": true}`) / revoke it and return to `local_only` |
+| GET | `/api/ai/usage` | This month's usage per provider, paid spend, budget, remaining |
 
 ### 5.3 WebSocket (`/ws?token=…`)
 
 | Direction | `type` | Payload |
 |---|---|---|
-| server → UI | `hello` | `{version, state, metrics}` |
-| server → UI | `state` | `{state, detail}` |
-| server → UI | `system.metrics` | metrics snapshot, every 2 s while a client is connected |
-| server → UI | `chat.response` | `{reply_to, text, kind}`. In Phase 1, `kind="system"` explains that the AI engine arrives in Phase 2 |
+| server → UI | `hello` | `{version, state, metrics, busy}` |
+| server → UI | `state` | `{state, detail}` (never dropped) |
+| server → UI | `system.metrics` | Metrics snapshot every 2 s while a client is connected (may be dropped under load) |
+| server → UI | `chat.start` | `{id, conversation_id, language, tier}` |
+| server → UI | `chat.route` | `{id, provider, provider_name, model, location, cost_class, billing_note, fallback_reason}`, sent again for each fallback |
+| server → UI | `chat.delta` | `{id, seq, text}`. `seq` increases by 1 each time, so the UI ignores duplicates |
+| server → UI | `chat.tool` | `{id, call_id, name, status: running\|ok\|error}` |
+| server → UI | `chat.done` | `{id, conversation_id, status: complete\|cancelled, message_id, usage{input_tokens, output_tokens, cost_usd}}` |
+| server → UI | `chat.error` | `{id, conversation_id?, code, message, partial}`. Codes include `busy`, `no_provider`, `offline`, `timeout`, `auth`, `rate_limited` and `budget` |
 | server → UI | `pong`, `error` | |
 | UI → server | `ping` | |
-| UI → server | `chat.message` | `{id, text}` (1–4000 chars) |
+| UI → server | `chat.message` | `{id, text, conversation_id?}` (1–8000 chars). Runs as a background task, so the socket keeps reading |
+| UI → server | `chat.cancel` | `{id?}` |
+
+`chat.*` and `state` events are never dropped. If a window falls behind on them, it is
+disconnected (close code 1013) and resyncs on reconnect, rather than silently losing text.
 
 ---
 

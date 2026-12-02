@@ -1,6 +1,6 @@
 # ZORO — Progress
 
-_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.7 written)_
+_Last updated: 2026-12-02 (Phase 2 code complete: milestones 2.1–2.8 written, version 0.2.0. Nothing executed yet)_
 
 ## How to read this file
 
@@ -23,9 +23,9 @@ separate states:
 | 2.3 Conversation + memory storage, usage ledger, retention | ✅ written | ✅ 10 new functions / 20 cases (`test_storage.py`) | ⏳ not run |
 | 2.4 Tool registry + Phase 2 tools | ✅ written | ✅ 6 new (`test_tools.py`) | ⏳ not run |
 | 2.5 Context builder, language detection, router, budget guard, orchestrator | ✅ written | ✅ 12 new functions / 18 cases (`test_orchestrator.py`) | ⏳ not run |
-| 2.6 REST + WebSocket streaming protocol | ✅ written | ✅ 9 new (`test_api_p2.py`) + 2 updated (`test_websocket.py`) | ⏳ not run |
+| 2.6 REST + WebSocket streaming protocol | ✅ written | ✅ 8 new (`test_api_p2.py`) + 2 updated (`test_websocket.py`) | ⏳ not run |
 | 2.7 Frontend: streaming chat, AI settings, consent, memories | ✅ written | ✅ 12 new (Vitest: 5 reducer, 7 component) + 1 replaced | ⏳ not run |
-| 2.8 Docs, `verify.ps1 -Live`, live provider tests | ⏳ | ⏳ | ⏳ |
+| 2.8 Docs, `verify.ps1 -Live`, live provider tests | ✅ written | ✅ 5 live tests (`test_live.py`, opt-in) | ⏳ not run |
 
 ### 2.1 details
 
@@ -216,6 +216,40 @@ separate states:
 - **Memories**: a searchable list, with a confirming click to delete.
 - **Status bar**: the old `claude` entry is now `Cloud AI`.
 
+### 2.8 details
+
+- **Docs**:
+  - ARCHITECTURE.md updated:
+    - Design principle 3, and the cost model: $0 by default, the built-in Claude prices, and the budget guard.
+    - The diagram, and modules C (intelligence), E (memory), F (execution) and H (security).
+    - The full REST and WebSocket protocol tables.
+  - README gains an "AI providers" guide, key environment variables, live-test instructions and the Phase 2 security model.
+- **Live tests** (`tests/test_live.py`, marker `live`): excluded by default through `addopts`, and run with `pytest -m live` or `verify.ps1 -Live`. Each test skips itself, with the reason shown, when its prerequisite is missing.
+  - **Ollama**: a short reply, plus a tool call. If the 3B model answers without calling the tool, the test records an expected failure rather than failing.
+  - **Groq, Gemini and OpenRouter**: before calling, each test **asserts the chosen model is classified free**, and refuses to call it otherwise.
+  - **Claude Haiku**: paid, so it also needs `ZORO_LIVE_PAID=1`.
+- **Version** is 0.2.0 everywhere: backend, `package.json`, `tauri.conf.json` and `Cargo.toml`.
+
+### Phase 2 test totals (written, **none executed**)
+
+| Suite | New in Phase 2 | Notes |
+|---|---|---|
+| pytest (offline) | 70 test functions: 14 foundation, 20 providers, 10 storage, 6 tools, 12 orchestrator, 8 API | Plus 3 Phase 1 tests updated (1 API, 2 WebSocket) |
+| pytest (live, opt-in) | 5 | Skip when their prerequisite is missing |
+| Vitest | 12 new, 1 replaced | Reducer streaming and component tests |
+
+### What to run first on the Victus
+
+1. Run `.\scripts\setup.ps1`. It installs the new dependencies: `anthropic`, `google-genai` and `openai`.
+2. Run `.\scripts\verify.ps1`. Expect first-run fixes; mypy strict and the exact SDK signatures are the most likely spots.
+3. Run `ollama pull qwen2.5:3b`, then `.\scripts\verify.ps1 -Live`. To include cloud providers, set the free-tier keys you want to test as environment variables first.
+4. Manual checks with `.\scripts\dev.ps1`:
+   - Chat in English, Hindi and Hinglish.
+   - Ask "how much RAM is free" (tool call) and "remember that I like chai" (memory).
+   - Press Stop mid-reply.
+   - Switch to Automatic mode and check the consent dialog appears.
+   - Save a Groq key and confirm it never appears in the UI or in `zoro.log`.
+
 ## Phase 1 — Foundation (code complete, not executed)
 
 | Check | How | Status |
@@ -242,3 +276,15 @@ separate states:
 - **Voice:** Phase 3.
 - **Computer control:** Phase 4. Phase 2 tools are read-only or memory-only by design.
 - **Schedule, tasks, weather, notifications:** Phase 5.
+
+## Phase 2 known limitations
+
+1. **Gemini, Claude and the OpenAI-compatible adapters** are written to the SDK documentation and tested only against fakes and simulated HTTP. `verify.ps1 -Live` is their first real check.
+2. **Model choice** depends on rules about model names (for example "flash-lite", "instant", "haiku"). If a provider renames its models, ZORO may pick badly or find nothing. Choosing a model explicitly in Settings always overrides the rules.
+3. **Token estimates** (used for budget checks and history limits, and for usage from custom servers that don't report it) assume about 4 characters per token. That undercounts Devanagari text. The worst-case budget check offsets some of that.
+4. **Groq and Gemini are assumed to be free tier.** If billing is on in your account, set the provider's billing to Paid and enter its prices in Settings; otherwise ZORO can't count that spend against your budget.
+5. **Fast or deep** is decided by keywords and message length.
+6. **qwen2.5:3b tool calling** may be unreliable. The live test measures it.
+7. **Secret detection** is a heuristic. It may refuse a harmless 12-digit number as a memory, or miss an unusual secret.
+8. **Conversation history** doesn't store the cost of each message, so older cloud replies show their provider and model but not Free or Paid. The usage totals are still accurate.
+9. **No editor for the fast/deep provider order** in the UI. It can be changed through `PATCH /api/settings`.

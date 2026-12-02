@@ -4,8 +4,12 @@
   Run after .\scripts\setup.ps1. Read-only apart from build outputs and a temp data dir.
 .PARAMETER SkipRust
   Skip `cargo check` (the slowest step on a cold cache).
+.PARAMETER Live
+  Also run live provider tests (`pytest -m live`): local Ollama, plus each cloud provider whose
+  key is set in the environment. Free tiers/models only; the paid Claude test also needs
+  ZORO_LIVE_PAID=1. Skipped providers are listed with the reason.
 #>
-param([switch]$SkipRust)
+param([switch]$SkipRust, [switch]$Live)
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 $backend = Join-Path $root 'backend'
@@ -46,6 +50,9 @@ Push-Location $backend
 Invoke-Step 'backend: ruff' { & $venvPython -m ruff check zoro tests }
 Invoke-Step 'backend: mypy' { & $venvPython -m mypy }
 Invoke-Step 'backend: pytest' { & $venvPython -m pytest }
+if ($Live) {
+  Invoke-Step 'backend: live providers' { & $venvPython -m pytest -m live -rsx }
+}
 Pop-Location
 
 Write-Host "`n== backend: live smoke test ==" -ForegroundColor Cyan

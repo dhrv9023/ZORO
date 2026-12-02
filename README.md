@@ -4,9 +4,8 @@
 the background, shows a futuristic HUD dashboard, and talks to you in English, Hindi and Hinglish.
 It understands, remembers and acts on your computer through a permissioned tool layer.
 
-> **Status: Phase 1 (Foundation).** The desktop shell, dashboard, Python backend, live system
-> telemetry, settings and Windows startup are built. AI, voice, computer control and personal data
-> come in Phases 2–5. See [progress.md](progress.md) for what works today.
+> **Status: Phase 2 (AI brain) code written; not yet run on the target PC.** Phase 1 built the desktop shell, dashboard, backend, telemetry, settings and Windows startup. Phase 2 adds streaming local-first chat, optional cloud providers, memory and safe read-only tools.
+> Voice, computer control and personal data come in Phases 3–5. See [progress.md](progress.md) for what has been verified.
 
 ![ZORO icon](desktop/src-tauri/icons/128x128.png)
 
@@ -16,7 +15,9 @@ It understands, remembers and acts on your computer through a permissioned tool 
   single instance, and starts and supervises the backend.
 - **Backend:** Python 3.11+ with FastAPI, REST and a WebSocket on `127.0.0.1:8765`, secured by a
   per-launch token. Uses SQLite for memory.
-- **AI (Phase 2):** Claude API for reasoning, and Ollama + Qwen 2.5 3B locally (sized for an RTX 2050 with 4 GB).
+- **AI (Phase 2):** local-first. Ollama + Qwen 2.5 3B by default (sized for an RTX 2050 with 4 GB), with
+  optional Groq, Gemini, OpenRouter, Claude API or any OpenAI-compatible server. Cloud and paid use
+  each need an explicit opt-in.
 - **Voice (Phase 3):** faster-whisper, openWakeWord, Piper.
 
 Full design, hardware budget and risk analysis: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -61,21 +62,26 @@ What you should see:
 1. The ZORO window opens with the animated reactor in **Standing by**.
 2. The top-right pill turns **Online** within a few seconds, once the backend is up.
 3. The left panel shows live CPU (with history), memory, GPU (RTX 2050 VRAM and temperature), disk, battery and uptime.
-4. The bottom bar shows component health. Core and Memory DB are OK. Ollama is OK if it's running. Claude shows "Not configured" until you set a key. Voice shows "Not built yet".
-5. Type a message: it goes to the backend over the WebSocket, and ZORO replies with a notice that
-   answers arrive in Phase 2. This proves the round trip. ZORO isn't answering yet.
+4. The bottom bar shows component health. Core and Memory DB are OK. Ollama is OK if it's running
+   and the model is pulled; otherwise it shows the `ollama pull` command. Cloud AI shows "Not configured"
+   while ZORO is in local-only mode. Voice shows "Not built yet".
+5. Type a message in English, हिन्दी or Hinglish. ZORO streams a reply from the local model. Badges
+   show the model and **Local**, and tool use appears as a line ("Checked system status"). **Stop**
+   interrupts a reply. **History** and **New chat** manage saved conversations. If Ollama isn't
+   running, ZORO says so instead of answering.
 6. **Settings** (sliders icon) lets you turn on Start with Windows, start minimised, pick a language,
-   reduce motion, and preview every reactor state.
+   reduce motion, and preview every reactor state. **AI mode**, providers, keys, budget and memories
+   are there too (see [AI providers](#ai-providers-phase-2)).
 7. Closing the window hides ZORO to the tray. Use the tray icon's **Quit ZORO** to exit, which also stops the backend.
 
 ### Build an installer
 
 ```powershell
 cd desktop
-npm run tauri build      # produces src-tauri\target\release\bundle\nsis\ZORO_0.1.0_x64-setup.exe
+npm run tauri build      # produces src-tauri\target\release\bundle\nsis\ZORO_0.2.0_x64-setup.exe
 ```
 
-In Phase 1, the installed app still runs the backend from this repository's `backend\.venv`, so
+The installed app still runs the backend from this repository's `backend\.venv`, so
 keep the repo where it was built. You can also set `ZORO_BACKEND_DIR` / `ZORO_PYTHON`. A
 self-contained backend is planned (see ARCHITECTURE.md §6).
 
@@ -85,6 +91,35 @@ Turn on **Settings → Startup → Start with Windows**. This adds a per-user en
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` that launches ZORO with `--autostart`.
 Turning it off removes the entry. Enable it from the **installed** app, not from `dev.ps1`;
 otherwise the entry points at the debug build.
+
+## AI providers (Phase 2)
+
+ZORO starts in **local-only** mode: every answer comes from Ollama on this PC, and nothing is sent
+online. Every cloud provider is optional.
+
+| Provider | What you need | Default cost |
+|---|---|---|
+| Ollama (local) | `ollama pull qwen2.5:3b` (`qwen3:4b` is an alternative to benchmark) | Free |
+| Groq | API key from console.groq.com | Free tier (rate-limited) |
+| Google Gemini | API key from aistudio.google.com | Free tier. **Google may use free-tier prompts to improve its products** |
+| OpenRouter | API key from openrouter.ai | Only `:free` models unless you pick a paid one |
+| Claude API | API key from console.anthropic.com (**not** included in Claude Pro) | Paid per token |
+| Custom | Any OpenAI-compatible server (LM Studio, llama.cpp, vLLM…) | Blocked until you declare its billing |
+
+To use a cloud provider:
+
+1. Open Settings → **Cloud providers** and paste the key. It's stored in Windows Credential Manager
+   and never shown again. You can also store it from a terminal with
+   `backend\.venv\Scripts\python -m zoro keys set groq`, or set it as an environment variable.
+2. Switch the provider on, and use **Test connection** to check the key.
+3. Change **AI mode** to Automatic, Cloud first or Pinned. The first time, ZORO shows what will be
+   sent and each provider's privacy terms, and asks for your consent.
+
+Paid models stay blocked until you turn on **Allow paid models**. Before every paid request, ZORO
+checks this month's spend plus that request's worst-case cost against your budget (default $5 a
+month). A model with an unknown price is never called, and when a provider fails ZORO never
+switches you to a paid one on its own. Every reply shows which provider and model answered, and
+whether it ran locally or in the cloud.
 
 ## Configuration
 
@@ -96,7 +131,14 @@ Copy `backend\.env.example` to `backend\.env`. All variables are optional:
 | `ZORO_DATA_DIR` | `%LOCALAPPDATA%\ZORO` | Database, logs, runtime files |
 | `ZORO_LOG_LEVEL` | `INFO` | |
 | `ZORO_OLLAMA_URL` | `http://127.0.0.1:11434` | |
-| `ANTHROPIC_API_KEY` | unset | Claude API key, used from Phase 2. A Claude Pro subscription does not include API access |
+| `ANTHROPIC_API_KEY` | unset | Claude API key (overrides Credential Manager). A Claude Pro subscription does not include API access |
+| `GEMINI_API_KEY` / `GOOGLE_API_KEY` | unset | Gemini key |
+| `GROQ_API_KEY` | unset | Groq key |
+| `OPENROUTER_API_KEY` | unset | OpenRouter key |
+| `ZORO_CUSTOM_API_KEY` | unset | Key for a custom OpenAI-compatible server (often not needed) |
+
+A key in the environment or `.env` only makes the provider *available*. It's still unused until you
+switch it on and allow cloud AI in Settings.
 
 Logs are written to `%LOCALAPPDATA%\ZORO\logs\zoro.log`, with secrets redacted.
 
@@ -115,18 +157,29 @@ Settings → Start with Windows is unavailable in this mode.
 ## Tests
 
 ```powershell
-.\scripts\verify.ps1               # everything
+.\scripts\verify.ps1               # everything offline (no network, no keys needed)
+.\scripts\verify.ps1 -Live         # also real providers: local Ollama plus any cloud keys in the environment
 cd backend;  .\.venv\Scripts\python -m pytest
 cd desktop;  npm test
 ```
 
-## Security model (Phase 1)
+Live tests (`pytest -m live`) send one tiny prompt to each provider that has a key in the
+environment. They use free tiers and free models only. The paid Claude test also needs
+`ZORO_LIVE_PAID=1` and costs a fraction of a cent.
+
+## Security model
 
 - The backend binds to loopback only and refuses any other host.
 - Every API call and WebSocket needs a random token generated at each launch. The token is shared
   with the UI through the Rust shell, never through a URL you could bookmark.
 - An Origin allow-list blocks web pages in your browser from reaching the API.
 - Secrets and tokens are redacted from logs, and access logging is disabled.
+- API keys live in Windows Credential Manager and are write-only through the API. They never reach
+  the UI, the database, WebSocket events or logs.
+- Cloud AI needs recorded consent, and paid AI needs a separate opt-in plus a budget.
+- Memories that look like passwords, keys, PINs, card numbers or ID numbers are refused.
+- AI tools are limited to reading system status and time and managing ZORO's own memory. There is
+  no shell, code execution, file writing or app control.
 
 ## Documentation
 

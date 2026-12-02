@@ -2,7 +2,7 @@
 
 All notable changes to ZORO are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] — Phase 2: AI brain (in progress)
+## [0.2.0] — Phase 2: AI brain — 2026-12-02 (code written; not yet executed or tested)
 
 ### Added (2.1)
 - AI settings: `ai_mode` (default `local_only`), cloud consent timestamp (internal), `allow_paid`
@@ -45,6 +45,11 @@ All notable changes to ZORO are documented here. Format: [Keep a Changelog](http
 - Streaming chat UI: reply badges for provider, model, local/cloud, cost and fallback; tool lines; a Stop button; New chat and a history list.
 - AI settings: mode selection behind a consent dialog with privacy information, a confirmation step for paid models, budget and usage, provider cards with a write-only key field, model pickers, a connection test, and memories management.
 - UI re-detects the backend and its token after 3 failed reconnects.
+
+### Added (2.8)
+- Opt-in live provider tests (`pytest -m live`, `verify.ps1 -Live`). They use free tiers and free models only; the paid Claude test also needs `ZORO_LIVE_PAID=1`.
+- README AI providers guide; ARCHITECTURE intelligence, memory, execution and security sections; full REST and WebSocket protocol reference.
+- Version 0.2.0.
 
 ### Changed (2.6)
 - Switching to a cloud AI mode without recorded consent now returns 409.

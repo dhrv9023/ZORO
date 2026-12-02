@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zoro-backend"
-version = "0.1.0"
+version = "0.2.0"
 description = "ZORO backend: core services, API and system monitoring"
 requires-python = ">=3.11"
 dependencies = [
@@ -36,7 +36,9 @@ include = ["zoro*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+# Live tests call real providers; run them explicitly with `pytest -m live` (a later -m wins).
+addopts = "-q -m 'not live'"
+markers = ["live: calls real AI providers over the network (needs Ollama and/or API keys)"]
 
 [tool.ruff]
 line-length = 100
