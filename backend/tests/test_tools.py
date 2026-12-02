@@ -1,0 +1,154 @@
+"""Phase 2.4: tool registry (schemas, risk gate, validation, timeouts) and the built-in tools."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+from pydantic import Field
+
+from tests.conftest import MemoryKeyring
+from zoro.config import AppConfig
+from zoro.execution.builtin_tools import RememberArgs
+from zoro.execution.registry import (
+    Tool,
+    ToolArgs,
+    ToolContext,
+    ToolRegistrationError,
+    ToolRegistry,
+    ToolUserError,
+    strict_schema,
+)
+from zoro.services import Services
+from zoro.system.telemetry import DiskInfo, MemoryInfo, SystemMetrics
+
+
+class EchoArgs(ToolArgs):
+    text: str = Field(max_length=10)
+
+
+async def echo(ctx: ToolContext, args: EchoArgs) -> str:
+    return args.text
+
+
+async def slow(ctx: ToolContext, args: EchoArgs) -> str:
+    await asyncio.sleep(1)
+    return "late"
+
+
+async def broken(ctx: ToolContext, args: EchoArgs) -> str:
+    raise RuntimeError("internal detail /secret/path")
+
+
+async def refusing(ctx: ToolContext, args: EchoArgs) -> str:
+    raise ToolUserError("Nothing to do")
+
+
+@pytest.fixture
+def svc(config: AppConfig, keyring: MemoryKeyring) -> Services:
+    return Services.create(config, keyring)
+
+
+def ctx_for(svc: Services, conversation_id: str | None = None) -> ToolContext:
+    return ToolContext(services=svc, conversation_id=conversation_id)
+
+
+def test_strict_schema() -> None:
+    schema = strict_schema(RememberArgs)
+    assert schema["required"] == ["content", "kind"]
+    assert schema["additionalProperties"] is False
+    assert "maxLength" not in schema["properties"]["content"]
+    assert "title" not in schema["properties"]["content"]
+    assert schema["properties"]["kind"]["enum"] == ["fact", "preference", "note"]
+
+
+def test_registry_rejects_unsafe_definitions() -> None:
+    class OptionalArgs(ToolArgs):
+        text: str = "x"
+
+    registry = ToolRegistry()
+    with pytest.raises(ToolRegistrationError):
+        registry.register(Tool("run_shell", "no", EchoArgs, echo, risk="dangerous"))
+    with pytest.raises(ToolRegistrationError):
+        registry.register(Tool("opt", "no", OptionalArgs, echo))
+    with pytest.raises(ToolRegistrationError):
+        registry.register(Tool("bad name!", "no", EchoArgs, echo))
+    registry.register(Tool("echo", "ok", EchoArgs, echo))
+    with pytest.raises(ToolRegistrationError):
+        registry.register(Tool("echo", "dup", EchoArgs, echo))
+
+
+def test_execute_validation_timeouts_and_errors(svc: Services) -> None:
+    registry = ToolRegistry()
+    registry.register(Tool("echo", "e", EchoArgs, echo))
+    registry.register(Tool("slow", "s", EchoArgs, slow, timeout_s=0.05))
+    registry.register(Tool("broken", "b", EchoArgs, broken))
+    registry.register(Tool("refusing", "r", EchoArgs, refusing))
+    ctx = ctx_for(svc)
+
+    def call(name: str, args: dict[str, Any]) -> Any:
+        return asyncio.run(registry.execute(name, args, ctx))
+
+    assert call("echo", {"text": "hi"}).ok
+    unknown = call("rm_rf", {})
+    assert not unknown.ok and "echo" in unknown.content
+
+    private = "PRIVATEVALUE-too-long"
+    invalid = call("echo", {"text": private})
+    assert not invalid.ok and "text" in invalid.content and private not in invalid.content
+    assert not call("echo", {"text": "a", "extra": 1}).ok
+
+    timed_out = call("slow", {"text": "a"})
+    assert not timed_out.ok and "timed out" in timed_out.content
+    crashed = call("broken", {"text": "a"})
+    assert not crashed.ok and "/secret/path" not in crashed.content
+    assert call("refusing", {"text": "a"}).content == "Nothing to do"
+
+
+def test_builtin_tools_are_routine_and_strict(svc: Services) -> None:
+    names = set(svc.tools.names())
+    assert names == {"get_system_status", "get_datetime", "remember", "search_memory", "list_recent_conversations"}
+    for spec in svc.tools.specs():
+        assert spec.parameters["additionalProperties"] is False
+        assert set(spec.parameters["required"]) == set(spec.parameters["properties"])
+
+
+def test_memory_tools(svc: Services) -> None:
+    ctx = ctx_for(svc)
+
+    def call(name: str, args: dict[str, Any]) -> Any:
+        return asyncio.run(svc.tools.execute(name, args, ctx))
+
+    saved = call("remember", {"content": "User's favourite cricket team is CSK", "kind": "preference"})
+    assert saved.ok and "#" in saved.content
+    refused = call("remember", {"content": "my password is hunter22", "kind": "fact"})
+    assert not refused.ok and "password" in refused.content.lower()
+    assert svc.memories.count() == 1
+
+    found = call("search_memory", {"query": "cricket"})
+    assert found.ok and "CSK" in found.content
+    assert call("search_memory", {"query": "football"}).content == "No matching memories."
+
+
+def test_datetime_status_and_recent(svc: Services) -> None:
+    current = svc.conversations.create("current chat")
+    svc.conversations.create("planning a Goa trip")
+    ctx = ctx_for(svc, current)
+
+    def call(name: str, args: dict[str, Any]) -> Any:
+        return asyncio.run(svc.tools.execute(name, args, ctx))
+
+    assert call("get_datetime", {}).ok
+    recent = call("list_recent_conversations", {"limit": 5})
+    assert "Goa" in recent.content and "current chat" not in recent.content
+    assert not call("list_recent_conversations", {"limit": 50}).ok
+
+    svc.metrics._latest = SystemMetrics(  # avoid sampling the real machine in tests
+        timestamp=0, cpu_percent=12.0, cpu_count=12,
+        memory=MemoryInfo(total=16 * 1024**3, used=8 * 1024**3, available=8 * 1024**3, percent=50.0),
+        disk=DiskInfo(path="C:\\", total=512 * 1024**3, used=256 * 1024**3, free=256 * 1024**3, percent=50.0),
+        battery=None, gpu=None, uptime_s=3700, process_rss=0,
+    )
+    status = call("get_system_status", {})
+    assert status.ok and "CPU: 12%" in status.content and "1h 1m" in status.content

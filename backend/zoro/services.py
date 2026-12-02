@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from zoro.config import AppConfig
 from zoro.core.events import EventBus
 from zoro.core.state import StateManager
+from zoro.execution.builtin_tools import build_registry
+from zoro.execution.registry import ToolRegistry
 from zoro.intelligence.registry import ProviderFactory, ProviderRegistry
 from zoro.memory.conversations import ConversationStore
 from zoro.memory.database import Database
@@ -30,6 +32,7 @@ class Services:
     conversations: ConversationStore
     memories: MemoryStore
     usage: UsageLedger
+    tools: ToolRegistry
     metrics: MetricsService
     health: HealthService
     started_at: float = field(default_factory=time.monotonic)
@@ -62,6 +65,7 @@ class Services:
             conversations=ConversationStore(db),
             memories=MemoryStore(db),
             usage=UsageLedger(db),
+            tools=build_registry(),
             metrics=MetricsService(config, bus),
             health=HealthService(config, db, settings),
         )

@@ -27,6 +27,10 @@ All notable changes to ZORO are documented here. Format: [Keep a Changelog](http
 - Conversation, memory and usage stores, plus a background retention purge.
 - Secret filter: memories that look like secrets are refused, and keys are masked in stored chat text.
 
+### Added (2.4)
+- Tool registry: typed arguments, strict JSON schemas, a risk gate that accepts only `routine` tools in Phase 2, per-tool timeouts, and audit logging that records names only.
+- Tools: `get_system_status`, `get_datetime`, `remember`, `search_memory`, `list_recent_conversations`.
+
 ### Changed (2.1)
 - Event bus: events can be non-droppable. A window that overflows on them is disconnected rather than silently losing data.
 - `state` events are non-droppable.

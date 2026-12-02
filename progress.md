@@ -1,6 +1,6 @@
 # ZORO — Progress
 
-_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.3 written)_
+_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.4 written)_
 
 ## How to read this file
 
@@ -21,7 +21,7 @@ separate states:
 | 2.1 Phase 1 hardening, AI settings, secure key storage | ✅ written | ✅ 14 new (`test_foundation_p2.py`) + 1 updated | ⏳ not run |
 | 2.2 Provider layer (Ollama, Groq/OpenRouter/custom, Gemini, Claude, fake) | ✅ written | ✅ 20 new (`test_providers.py`) | ⏳ not run |
 | 2.3 Conversation + memory storage, usage ledger, retention | ✅ written | ✅ 10 new functions / 20 cases (`test_storage.py`) | ⏳ not run |
-| 2.4 Tool registry + Phase 2 tools | ⏳ | ⏳ | ⏳ |
+| 2.4 Tool registry + Phase 2 tools | ✅ written | ✅ 6 new (`test_tools.py`) | ⏳ not run |
 | 2.5 Context builder, language detection, router, budget guard, orchestrator | ⏳ | ⏳ | ⏳ |
 | 2.6 REST + WebSocket streaming protocol | ⏳ | ⏳ | ⏳ |
 | 2.7 Frontend: streaming chat, AI settings, consent, memories | ⏳ | ⏳ | ⏳ |
@@ -105,6 +105,23 @@ separate states:
 - **Usage ledger**: one row per provider request. It powers the monthly paid-spend total and the per-provider summary, and records when token counts were estimated.
 - **Retention**: every 6 hours, conversations older than `history_retention_days` (default 90) are purged, and usage rows older than 400 days.
 - **Needs checking on the Victus**: the trigram tokenizer requires SQLite 3.34 or newer with FTS5. The Python 3.11+ Windows builds include both. `verify.ps1` will reveal it if not.
+
+### 2.4 details
+
+- **Registry** (`zoro/execution/registry.py`):
+  - **Risk gate**: only `routine` tools can be registered in Phase 2. Registering a `sensitive` or `dangerous` tool raises an error.
+  - **Typed arguments**: each tool's arguments are a Pydantic model that rejects extra fields.
+  - **Strict schemas**: every argument is required and extra properties are not allowed. Keywords that some providers' strict modes reject (min/max, length, pattern, title, default) are removed from the schema sent to the model, but Pydantic still enforces them.
+  - **Safe failures**: validation errors list field names only, never values. Unexpected exceptions return a generic message, with details only in the local log.
+  - **Limits**: each tool has a timeout (5 s by default) and results are cut to 4,000 characters.
+  - **Logging**: the log records each tool's name, success and duration, never its arguments.
+- **Tools**:
+  - `get_system_status`
+  - `get_datetime`
+  - `remember`: goes through the 2.3 secret filter.
+  - `search_memory`: updates each memory's `last_used_at`.
+  - `list_recent_conversations`: leaves out the current conversation.
+- There is no shell, Python, file-write or computer-control tool.
 
 ## Phase 1 — Foundation (code complete, not executed)
 
