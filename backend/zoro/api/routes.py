@@ -5,7 +5,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from zoro import __version__
-from zoro.memory.settings_store import InvalidSettings, SettingsPatch, UserSettings
+from zoro.memory.settings_store import (
+    VOICE_SETTING_KEYS,
+    InvalidSettings,
+    SettingsPatch,
+    UserSettings,
+)
 from zoro.security.tokens import require_token
 from zoro.services import Services
 from zoro.system.telemetry import SystemMetrics
@@ -46,7 +51,9 @@ def get_settings(svc: Services = Depends(services)) -> UserSettings:
 
 
 @protected.patch("/settings")
-async def patch_settings(patch: SettingsPatch, svc: Services = Depends(services)) -> UserSettings:
+async def patch_settings(
+    patch: SettingsPatch, request: Request, svc: Services = Depends(services)
+) -> UserSettings:
     current = await svc.db.run(svc.settings.get)
     if patch.ai_mode not in (None, "local_only") and current.cloud_consent_at is None:
         raise HTTPException(409, "Cloud use needs your consent first (POST /api/ai/cloud-consent)")
@@ -57,4 +64,7 @@ async def patch_settings(patch: SettingsPatch, svc: Services = Depends(services)
     if patch.local_model is not None:
         svc.health.invalidate_ollama()
         await svc.providers.invalidate("ollama")
+    voice = getattr(request.app.state, "voice", None)
+    if voice is not None and set(patch.model_fields_set) & set(VOICE_SETTING_KEYS):
+        await voice.apply_settings(updated)
     return updated

@@ -54,7 +54,7 @@ class MicStream:
         backend: AudioBackend,
         device: str | None,
         capture_rate: int = STT_SAMPLE_RATE,
-        queue_blocks: int = 250,
+        queue_blocks: int = 1000,  # 20 s of audio; real-time capture never gets close
     ) -> None:
         self._backend = backend
         self._device = device
@@ -205,6 +205,7 @@ class Recorder:
         no_speech_timeout_s: float | None = None,
         on_level: Callable[[float], None] | None = None,
         on_speech_start: Callable[[], None] | None = None,
+        preload: list[bytes] | None = None,
     ) -> None:
         self._stream = stream
         self._silence_ms = silence_ms
@@ -217,6 +218,8 @@ class Recorder:
         )
         self._on_level = on_level
         self._on_speech_start = on_speech_start
+        # Blocks heard just before this recording began (voice barge-in): handled first.
+        self._preload = list(preload or [])
 
     async def record(self, cancel: CancelToken, stop: asyncio.Event | None = None) -> Recording:
         """Raises Cancelled, DeviceDisconnected or StreamClosed."""
@@ -246,14 +249,22 @@ class Recorder:
             pending.add(stop_task)
         read: asyncio.Future[bytes] | None = None
         try:
+            queued = deque(self._preload)
             while True:
-                read = asyncio.ensure_future(self._stream.next_block())
-                done, _ = await asyncio.wait({read, *pending}, return_when=asyncio.FIRST_COMPLETED)
-                if cancel_task in done:
-                    raise Cancelled(cancel.reason or "cancelled")
-                if read not in done:  # stop requested while waiting for audio
-                    return finish(StopReason.MANUAL)
-                block = read.result()
+                if queued:
+                    if cancel.cancelled:
+                        raise Cancelled(cancel.reason or "cancelled")
+                    block = queued.popleft()
+                else:
+                    read = asyncio.ensure_future(self._stream.next_block())
+                    done, _ = await asyncio.wait(
+                        {read, *pending}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if cancel_task in done:
+                        raise Cancelled(cancel.reason or "cancelled")
+                    if read not in done:  # stop requested while waiting for audio
+                        return finish(StopReason.MANUAL)
+                    block = read.result()
                 seen += 1
 
                 level = rms(block)

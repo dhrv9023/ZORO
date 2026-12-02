@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
@@ -12,6 +12,8 @@ from zoro.core.events import OVERFLOW_EVENT, Event, offer
 from zoro.intelligence.orchestrator import Busy, Orchestrator
 from zoro.security.tokens import tokens_match
 from zoro.services import Services
+from zoro.voice.manager import VoiceManager
+from zoro.voice.models import VoiceClientMessage
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -43,8 +45,11 @@ class CancelMessage(BaseModel):
     data: CancelPayload = Field(default_factory=CancelPayload)
 
 
-ClientMessage = Annotated[PingMessage | ChatMessage | CancelMessage, Field(discriminator="type")]
+ClientMessage = Annotated[
+    PingMessage | ChatMessage | CancelMessage | VoiceClientMessage, Field(discriminator="type")
+]
 _client_message = TypeAdapter(ClientMessage)
+_VOICE_MESSAGES = get_args(VoiceClientMessage)
 
 
 def origin_allowed(origin: str | None, allowed: list[str]) -> bool:
@@ -57,6 +62,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
     svc: Services = ws.app.state.services
     orchestrator: Orchestrator = ws.app.state.orchestrator
     expected: str = ws.app.state.api_token
+    voice: VoiceManager | None = getattr(ws.app.state, "voice", None)
     if not origin_allowed(ws.headers.get("origin"), svc.config.allowed_origins):
         log.warning("Rejected WebSocket from origin %r", ws.headers.get("origin"))
         await ws.close(code=status.WS_1008_POLICY_VIOLATION)
@@ -78,6 +84,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                 "state": svc.state.current.model_dump(mode="json"),
                 "metrics": latest.model_dump(mode="json") if latest else None,
                 "busy": orchestrator.busy,
+                "voice": voice.snapshot() if voice is not None else None,
             },
         },
     )
@@ -86,7 +93,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
     try:
         while True:
             raw = await ws.receive_text()
-            reply = handle_client_message(raw, orchestrator)  # never blocks: turns run as tasks
+            reply = handle_client_message(raw, orchestrator, voice)  # never blocks: work runs as tasks
             if reply is not None:
                 offer(queue, reply)
     except WebSocketDisconnect:
@@ -110,7 +117,9 @@ async def _pump(ws: WebSocket, queue: asyncio.Queue[Event]) -> None:
         pass  # socket closed; the receive loop handles cleanup
 
 
-def handle_client_message(raw: str, orchestrator: Orchestrator) -> dict[str, Any] | None:
+def handle_client_message(
+    raw: str, orchestrator: Orchestrator, voice: VoiceManager | None = None
+) -> dict[str, Any] | None:
     try:
         message = _client_message.validate_json(raw)
     except ValidationError as exc:
@@ -120,6 +129,20 @@ def handle_client_message(raw: str, orchestrator: Orchestrator) -> dict[str, Any
     if isinstance(message, CancelMessage):
         orchestrator.cancel(message.data.id)
         return None
+    if isinstance(message, _VOICE_MESSAGES):
+        if voice is None:
+            return {"type": "voice.error", "data": {"code": "voice_unavailable",
+                    "message": "Voice is not available in this build.", "hint": None,
+                    "recoverable": False}}
+        try:
+            voice.handle(message)
+        except Exception:
+            log.exception("Voice command failed")
+            return {"type": "voice.error", "data": {"code": "internal",
+                    "message": "Voice hit an internal error. Details are in the log.",
+                    "hint": None, "recoverable": True}}
+        return None
+    assert isinstance(message, ChatMessage)
     log.info("Chat message received (%d chars)", len(message.data.text))
     try:
         orchestrator.start(message.data.id, message.data.text, message.data.conversation_id)

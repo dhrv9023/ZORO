@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from typing import Literal
 
 import httpx
@@ -65,6 +66,8 @@ class HealthService:
         self._db = db
         self._settings = settings
         self._ollama_cache: tuple[float, str, ComponentHealth] | None = None
+        # Set by the app once the voice manager exists.
+        self.voice_probe: Callable[[], Awaitable[ComponentHealth]] | None = None
 
     async def components(self) -> list[ComponentHealth]:
         settings = await self._db.run(self._settings.get)
@@ -73,10 +76,17 @@ class HealthService:
             await self._db.run(self._database),
             await self._ollama(settings.local_model),
             self._cloud(settings.ai_mode),
-            ComponentHealth(
-                name="voice", status="not_implemented", detail="Voice engine arrives in Phase 3"
-            ),
+            await self._voice(),
         ]
+
+    async def _voice(self) -> ComponentHealth:
+        if self.voice_probe is None:
+            return ComponentHealth(name="voice", status="not_configured", detail="Voice is not started")
+        try:
+            return await self.voice_probe()
+        except Exception:
+            log.exception("Voice health check failed")
+            return ComponentHealth(name="voice", status="unavailable", detail="Voice health check failed")
 
     def invalidate_ollama(self) -> None:
         self._ollama_cache = None

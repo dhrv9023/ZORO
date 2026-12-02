@@ -27,6 +27,7 @@ Piper or openWakeWord, which only the Victus can verify.
 | 3.2 Audio devices, PortAudio adapter, VAD, microphone stream, recorder | ✅ written | ✅ `test_voice_audio.py` | ✅ passed (fakes + stub `sounddevice`) |
 | 3.3 Speech-to-text: faster-whisper engine, model store, consent-gated download, CPU fallback | ✅ written | ✅ `test_voice_stt.py` | ✅ passed (fake `faster_whisper`) |
 | 3.4 Text-to-speech (Piper), sentence chunking, voice choice, interruptible playback | ✅ written | ✅ `test_voice_tts.py` | ✅ passed (fake `piper`, fake speaker) |
+| 3.5 VoiceManager on the real orchestrator; PTT, continuous, barge-in, confirm/retry; WS + REST | ✅ written | ✅ `test_voice_manager.py` | ✅ passed (fakes, real orchestrator + DB) |
 
 ### Execution log (office laptop, scratch venv, fakes only)
 
@@ -52,7 +53,7 @@ Piper or openWakeWord, which only the Victus can verify.
 
 - **No model is downloaded or loaded at startup.** A model loads on first use and only from disk
   (`local_files_only=True`). Downloading is a separate, explicit action (the consent step lands with
-  the API in 3.5) into `%LOCALAPPDATA%\ZORO\models\whisper\<size>`; an interrupted download stays in
+  the API in 3.5) into ``%LOCALAPPDATA%\ZORO\models\whisper\<size>``; an interrupted download stays in
   `<size>.partial` and is resumed, never used.
 - **Device**: `auto` uses the GPU only when CTranslate2 reports one *and* loading and the first run
   succeed; otherwise it falls back to CPU (int8) and the reason is shown ("cuDNN not found", "GPU out
@@ -67,7 +68,7 @@ Piper or openWakeWord, which only the Victus can verify.
 
 ### 3.4 notes
 
-- **Voices are whatever is in `%LOCALAPPDATA%\ZORO\voices`** (a `.onnx` plus its `.onnx.json`). ZORO
+- **Voices are whatever is in `%LOCALAPPDATA%\ZOROoices`** (a `.onnx` plus its `.onnx.json`). ZORO
   lists only those files, reads the language from each config, and never downloads or invents a voice.
   If no Hindi voice is installed, Hindi replies use an English voice and the UI says so.
 - Reads the AI's reply text with markdown, URLs, emoji and code blocks removed; nothing is rewritten.
@@ -78,6 +79,24 @@ Piper or openWakeWord, which only the Victus can verify.
   package.** `piper-tts` 1.3+ is **GPL-3.0** and every voice has its own licence: check before redistributing.
 - Hinglish (Roman Hindi) text read by an English or Hindi voice may be mispronounced. The voice used
   for Hinglish is a setting (`voice_hinglish_voice`, default English) to be judged by ear on the Victus.
+
+### 3.5 notes
+
+- **One brain.** A transcript goes to `Orchestrator.start()` exactly like typed text, and the reply is
+  followed on the shared event bus and spoken as it streams. So history, memory, routing, the budget guard,
+  cloud consent and tool permissions are the Phase 2 ones. Tests assert: local-only never reaches a
+  cloud provider, a paid model is never called without opt-in, an unregistered tool is refused.
+- **Interrupting** speech stops the speaker immediately and cancels only the AI turn that voice itself
+  started (turn-id guarded). A typed turn is never cancelled by voice, and a Stop in the chat silences speech.
+- **Hands-free modes close the microphone while ZORO thinks and speaks** (no echo of its own voice).
+  Voice barge-in (talking over ZORO) is a later opt-in; the mic button and Esc interrupt now.
+- Continuous mode never sends low-confidence or empty speech; push-to-talk asks you to confirm it.
+- Transcripts and replies are never written to the log (only lengths), and no audio is ever written to disk.
+- `voice.*` messages are validated like every other WebSocket message; voice settings are changed through
+  the existing settings store (`PATCH /api/settings` or `voice.configure`, which only accepts voice keys).
+- **Wake word is not wired yet** (3.6): `wake_word` mode reports itself unavailable.
+- Existing test updated on purpose: `test_api.py` expected the voice component to be `not_implemented`; it is
+  now `not_configured` (voice exists and is off by default).
 
 ## Phase 2 — AI brain
 

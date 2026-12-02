@@ -168,9 +168,10 @@ class SentenceChunker:
     def _merge_short(self, sentences: list[str], final: bool) -> list[str]:
         merged: list[str] = []
         carry = ""
-        for sentence in sentences:
+        for index, sentence in enumerate(sentences):
             candidate = f"{carry} {sentence}".strip()
-            if len(candidate) < MIN_SENTENCE_CHARS and not final:
+            last = index == len(sentences) - 1
+            if len(candidate) < MIN_SENTENCE_CHARS and not (final and last):
                 carry = candidate
                 continue
             merged.append(candidate)

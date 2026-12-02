@@ -12,13 +12,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from zoro import __version__
-from zoro.api import ai_routes, routes, ws
+from zoro.api import ai_routes, routes, voice_routes, ws
 from zoro.config import AppConfig
 from zoro.intelligence.orchestrator import Orchestrator
 from zoro.intelligence.registry import ProviderFactory
 from zoro.memory.retention import retention_loop
 from zoro.security.keystore import KeyringBackend
 from zoro.services import Services
+from zoro.voice.manager import VoiceEngines, VoiceManager, build_default_engines
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ def create_app(
     on_parent_exit: Callable[[], None] | None = None,
     keyring_backend: KeyringBackend | None = None,
     provider_factory: ProviderFactory | None = None,
+    voice_engines: VoiceEngines | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -36,6 +38,11 @@ def create_app(
         await svc.db.run(svc.keys.register_all)
         app.state.services = svc
         app.state.orchestrator = orchestrator = Orchestrator(svc)
+        app.state.voice = voice = VoiceManager(
+            svc, orchestrator, voice_engines or build_default_engines(config)
+        )
+        svc.health.voice_probe = voice.health
+        await voice.start()
         tasks = [
             asyncio.create_task(svc.metrics.run(), name="metrics"),
             asyncio.create_task(
@@ -57,6 +64,7 @@ def create_app(
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            await voice.aclose()
             await orchestrator.aclose()
             await svc.providers.aclose()
             svc.db.close()
@@ -73,6 +81,7 @@ def create_app(
     app.include_router(routes.public)
     app.include_router(routes.protected)
     app.include_router(ai_routes.router)
+    app.include_router(voice_routes.router)
     app.include_router(ws.router)
     app.add_exception_handler(RequestValidationError, ai_routes.validation_error_handler)
     return app

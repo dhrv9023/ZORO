@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
+import importlib.util
 import json
 import logging
 import re
@@ -59,6 +60,7 @@ class PiperEngine:
     ) -> None:
         self._config = config
         self._load_module = loader or _default_loader
+        self._custom_loader = loader is not None
         self._max_loaded = max_loaded
         self._loaded: OrderedDict[str, Any] = OrderedDict()
         self._load_lock = asyncio.Lock()
@@ -111,6 +113,15 @@ class PiperEngine:
     def voices(self) -> list[VoiceInfo]:
         return [info for info, _ in self._scan()[0].values()]
 
+    def _piper_available(self) -> bool:
+        if self._custom_loader:
+            try:
+                self._load_module("piper")
+            except ImportError:
+                return False
+            return True
+        return importlib.util.find_spec("piper") is not None  # no heavy import
+
     def status(self) -> EngineStatus:
         found, skipped = self._scan()
         info: dict[str, Any] = {
@@ -119,9 +130,7 @@ class PiperEngine:
             "languages": sorted({v.language_code for v, _ in found.values()}),
             "skipped": skipped,
         }
-        try:
-            self._load_module("piper")
-        except ImportError:
+        if not self._piper_available():
             return EngineStatus(
                 engine=self.name,
                 status="unavailable",

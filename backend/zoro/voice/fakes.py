@@ -163,6 +163,8 @@ class FakeAudioBackend:
             ),
         ]
         self.script: list[bytes] = []
+        # One script per open_input call, used before `script` (for multi-utterance sessions).
+        self.script_queue: list[list[bytes]] = []
         self.tail_silence_blocks = 400
         self.realtime_factor = 0.0
         self.open_error: VoiceError | None = None
@@ -195,9 +197,8 @@ class FakeAudioBackend:
         if sample_rate in self.unsupported_rates:
             raise AudioDeviceError(f"Invalid sample rate {sample_rate}")
         self.opened_input_devices.append(device)
-        handle = FakeInput(
-            self.script, block_samples, on_block, on_closed, self.tail_silence_blocks
-        )
+        blocks = self.script_queue.pop(0) if self.script_queue else self.script
+        handle = FakeInput(blocks, block_samples, on_block, on_closed, self.tail_silence_blocks)
         self.script = []
         self.inputs.append(handle)
         return handle

@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import gc
 import importlib
+import importlib.util
 import logging
 import shutil
 import time
@@ -252,6 +253,7 @@ class FasterWhisperEngine:
     def __init__(self, config: AppConfig, loader: Loader | None = None) -> None:
         self._config = config
         self._load_module = loader or _default_loader
+        self._custom_loader = loader is not None
         self._lock = asyncio.Lock()  # one model, one transcription at a time (4 GB of VRAM)
         self._model: Any = None
         self._key: tuple[str, str, str] | None = None
@@ -263,11 +265,13 @@ class FasterWhisperEngine:
     # --- status ---------------------------------------------------------------------------
 
     def _module_available(self) -> bool:
-        try:
-            self._load_module("faster_whisper")
-        except ImportError:
-            return False
-        return True
+        if self._custom_loader:
+            try:
+                self._load_module("faster_whisper")
+            except ImportError:
+                return False
+            return True
+        return importlib.util.find_spec("faster_whisper") is not None  # no heavy import
 
     def cuda_device_count(self) -> int:
         if self._cuda_count is None:

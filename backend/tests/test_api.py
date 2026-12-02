@@ -26,7 +26,7 @@ def test_status_reports_components(client: TestClient, auth: dict[str, str]) -> 
     assert by_name["core"]["status"] == "ok"
     assert by_name["database"]["status"] == "ok"
     assert by_name["ollama"]["status"] == "unavailable"
-    assert by_name["voice"]["status"] == "not_implemented"
+    assert by_name["voice"]["status"] == "not_configured"  # Phase 3: voice exists, but is off by default
     assert by_name["cloud"]["status"] == "not_configured"  # local_only by default
 
 
