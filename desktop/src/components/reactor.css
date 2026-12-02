@@ -1,0 +1,177 @@
+.reactor {
+  --c: var(--accent);
+  --c-soft: rgba(63, 212, 255, 0.18);
+  --spin-slow: 140s;
+  --spin-mid: 70s;
+  --breathe: 4.5s;
+  position: relative;
+  width: min(100%, 460px);
+  aspect-ratio: 1;
+  color: var(--c);
+  transition: color 600ms ease;
+}
+
+.reactor[data-state="listening"] { --c: #6ff3ff; --c-soft: rgba(111, 243, 255, 0.22); --spin-mid: 40s; }
+.reactor[data-state="thinking"]  { --c: #6d9bff; --c-soft: rgba(109, 155, 255, 0.22); --spin-slow: 40s; --spin-mid: 12s; --breathe: 1.6s; }
+.reactor[data-state="speaking"]  { --c: #3fd4ff; --c-soft: rgba(63, 212, 255, 0.22); --spin-mid: 30s; }
+.reactor[data-state="executing"] { --c: #3dffc5; --c-soft: rgba(61, 255, 197, 0.2); --spin-slow: 60s; --spin-mid: 18s; }
+.reactor[data-state="error"]     { --c: #ff4d6a; --c-soft: rgba(255, 77, 106, 0.2); }
+
+.reactor::before {
+  content: "";
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--c-soft) 0%, transparent 70%);
+  filter: blur(18px);
+  animation: r-breathe var(--breathe) ease-in-out infinite;
+}
+
+.reactor svg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.reactor svg * {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.r-stop { stop-color: var(--c); }
+
+/* Static structure */
+.r-ticks line { stroke: currentColor; stroke-width: 1.2; opacity: 0.35; }
+.r-ticks line.major { stroke-width: 2; opacity: 0.8; }
+.r-ticks { animation: r-spin var(--spin-slow) linear infinite; }
+
+.r-ring { fill: none; stroke: currentColor; stroke-width: 1; opacity: 0.25; }
+
+.r-arc { fill: none; stroke: currentColor; }
+.r-arc-outer {
+  stroke-width: 3;
+  stroke-dasharray: 22 3 6 3 14 2;
+  opacity: 0.7;
+  animation: r-spin var(--spin-mid) linear infinite;
+}
+.r-arc-inner {
+  stroke-width: 6;
+  stroke-dasharray: 0.6 1.4;
+  opacity: 0.35;
+  animation: r-spin var(--spin-mid) linear infinite reverse;
+}
+
+.r-segments path {
+  fill: currentColor;
+  fill-opacity: 0.16;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-opacity: 0.85;
+}
+.r-segments { animation: r-spin calc(var(--spin-mid) * 1.5) linear infinite reverse; }
+
+.r-core-glow { animation: r-breathe var(--breathe) ease-in-out infinite; }
+.r-core { fill: none; stroke: currentColor; stroke-width: 2; opacity: 0.9; }
+.r-mark {
+  fill: none;
+  stroke: #e9fbff;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.92;
+}
+
+/* State layers, hidden unless their state is active */
+.r-pulses, .r-think, .r-progress, .r-wave {
+  opacity: 0;
+  transition: opacity 400ms ease;
+}
+
+/* LISTENING: expanding rings; amplitude grows with --level */
+.r-pulses circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  animation: r-pulse 2.2s ease-out infinite;
+}
+.r-pulses circle:nth-child(2) { animation-delay: 0.73s; }
+.r-pulses circle:nth-child(3) { animation-delay: 1.46s; }
+.reactor[data-state="listening"] .r-pulses { opacity: 1; }
+.reactor[data-state="listening"] .r-core-glow {
+  transform: scale(calc(1 + var(--level) * 0.35));
+  animation: none;
+}
+
+/* THINKING: fast counter-rotating arcs */
+.r-think circle { fill: none; stroke: currentColor; stroke-linecap: round; }
+.r-think-a { stroke-width: 3; stroke-dasharray: 28 72; animation: r-spin 1.4s linear infinite; }
+.r-think-b { stroke-width: 2; stroke-dasharray: 12 38; opacity: 0.7; animation: r-spin 2.1s linear infinite reverse; }
+.reactor[data-state="thinking"] .r-think { opacity: 1; }
+
+/* SPEAKING: radial waveform */
+.r-wave line {
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  transform-origin: center bottom;
+  animation: r-wave calc(0.7s + mod(var(--i) * 37, 9) * 0.06s) ease-in-out infinite;
+  animation-delay: calc(var(--i) * -0.083s);
+}
+.reactor[data-state="speaking"] .r-wave { opacity: 0.9; }
+
+/* EXECUTING: sweeping progress arc */
+.r-progress {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: 22 78;
+  animation: r-spin 1.6s cubic-bezier(0.5, 0.1, 0.5, 0.9) infinite;
+}
+.reactor[data-state="executing"] .r-progress { opacity: 1; }
+
+/* ERROR: stop rotation, flicker the core */
+.reactor[data-state="error"] .r-ticks,
+.reactor[data-state="error"] .r-arc,
+.reactor[data-state="error"] .r-segments { animation-play-state: paused; }
+.reactor[data-state="error"] .r-core-glow { animation: r-flicker 1.8s steps(1) infinite; }
+.reactor[data-state="error"] .r-segments path { fill-opacity: 0.08; stroke-dasharray: 4 3; }
+
+@keyframes r-spin { to { transform: rotate(360deg); } }
+
+@keyframes r-breathe {
+  0%, 100% { opacity: 0.75; transform: scale(0.97); }
+  50% { opacity: 1; transform: scale(1.03); }
+}
+
+@keyframes r-pulse {
+  0% { transform: scale(0.85); opacity: 0.7; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+
+@keyframes r-wave {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1.9); }
+}
+
+@keyframes r-flicker {
+  0%, 100% { opacity: 1; }
+  45% { opacity: 0.35; }
+  50% { opacity: 0.9; }
+  70% { opacity: 0.5; }
+}
+
+[data-reduce-motion="true"] .reactor *,
+[data-reduce-motion="true"] .reactor::before {
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reactor *,
+  .reactor::before {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+}

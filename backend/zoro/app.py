@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+
+import psutil
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from zoro import __version__
+from zoro.api import routes, ws
+from zoro.config import AppConfig
+from zoro.services import Services
+
+log = logging.getLogger(__name__)
+
+
+def create_app(
+    config: AppConfig, api_token: str, on_parent_exit: Callable[[], None] | None = None
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        svc = Services.create(config)
+        app.state.services = svc
+        tasks = [asyncio.create_task(svc.metrics.run(), name="metrics")]
+        if config.parent_pid and on_parent_exit:
+            tasks.append(
+                asyncio.create_task(
+                    watch_parent(config.parent_pid, on_parent_exit), name="parent-watchdog"
+                )
+            )
+        log.info("ZORO backend %s ready (data dir: %s)", __version__, config.data_dir)
+        try:
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            svc.db.close()
+            log.info("ZORO backend stopped")
+
+    app = FastAPI(title="ZORO", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.api_token = api_token
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.allowed_origins,
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+    app.include_router(routes.public)
+    app.include_router(routes.protected)
+    app.include_router(ws.router)
+    return app
+
+
+async def watch_parent(pid: int, on_exit: Callable[[], None], interval_s: float = 2.0) -> None:
+    """Shut down when the desktop shell that launched us is gone (crash, kill, logoff)."""
+    while True:
+        await asyncio.sleep(interval_s)
+        if not psutil.pid_exists(pid):
+            log.warning("Parent process %d exited; shutting down", pid)
+            on_exit()
+            return

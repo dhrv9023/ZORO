@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from tests.conftest import ORIGIN, TOKEN
+from zoro.api.ws import PHASE1_CHAT_NOTICE, handle_client_message
+
+
+def _receive_until(ws, event_type: str, limit: int = 50) -> dict:  # type: ignore[no-untyped-def]
+    for _ in range(limit):
+        message = ws.receive_json()
+        if message["type"] == event_type:
+            return message
+    raise AssertionError(f"no {event_type!r} event received")
+
+
+def test_rejects_missing_token(client: TestClient) -> None:
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws"):
+        pass
+
+
+def test_rejects_wrong_token(client: TestClient) -> None:
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws?token=nope"):
+        pass
+
+
+def test_rejects_foreign_origin(client: TestClient) -> None:
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect(
+        f"/ws?token={TOKEN}", headers={"Origin": "https://evil.example"}
+    ):
+        pass
+
+
+def test_hello_ping_and_chat(client: TestClient) -> None:
+    with client.websocket_connect(f"/ws?token={TOKEN}", headers={"Origin": ORIGIN}) as ws:
+        hello = ws.receive_json()
+        assert hello["type"] == "hello"
+        assert hello["data"]["state"]["state"] == "idle"
+
+        ws.send_json({"type": "ping"})
+        _receive_until(ws, "pong")
+
+        ws.send_json({"type": "chat.message", "data": {"id": "m1", "text": "Zoro, kya haal hai?"}})
+        reply = _receive_until(ws, "chat.response")
+        assert reply["data"] == {"reply_to": "m1", "text": PHASE1_CHAT_NOTICE, "kind": "system"}
+
+
+def test_streams_metrics(client: TestClient) -> None:
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        event = _receive_until(ws, "system.metrics")
+        assert event["data"]["memory"]["total"] > 0
+
+
+def test_invalid_messages_return_errors() -> None:
+    for raw in ("not json", '{"type": "unknown"}', '{"type": "chat.message", "data": {"id": "x"}}'):
+        reply = handle_client_message(raw)
+        assert reply is not None and reply["type"] == "error"
+    too_long = '{"type": "chat.message", "data": {"id": "x", "text": "' + "a" * 4001 + '"}}'
+    assert handle_client_message(too_long)["type"] == "error"  # type: ignore[index]

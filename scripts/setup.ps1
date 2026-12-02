@@ -1,0 +1,47 @@
+<#
+.SYNOPSIS
+  One-time setup: creates backend\.venv, installs Python and npm dependencies.
+  Changes nothing outside the repository (no system or PATH changes).
+#>
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$backend = Join-Path $root 'backend'
+$desktop = Join-Path $root 'desktop'
+
+function Find-Python {
+  if (Get-Command py -ErrorAction SilentlyContinue) {
+    foreach ($v in '3.12', '3.11', '3.13') {
+      & py "-$v" -c "import sys" 2>$null
+      if ($LASTEXITCODE -eq 0) { return [pscustomobject]@{ Exe = 'py'; Args = @("-$v") } }
+    }
+  }
+  $python = Get-Command python -ErrorAction SilentlyContinue
+  if ($python -and $python.Source -notlike '*WindowsApps*') {
+    $ok = & python -c "import sys; print(sys.version_info >= (3, 11))"
+    if ($ok -eq 'True') { return [pscustomobject]@{ Exe = 'python'; Args = @() } }
+  }
+  throw 'Python 3.11+ not found. Install Python 3.12 from python.org (tick "Add to PATH").'
+}
+
+Write-Host '== Python backend ==' -ForegroundColor Cyan
+$venvPython = Join-Path $backend '.venv\Scripts\python.exe'
+if (-not (Test-Path $venvPython)) {
+  $py = Find-Python
+  $pyArgs = @($py.Args)
+  Write-Host "Creating venv with: $($py.Exe) $($pyArgs -join ' ')"
+  & $py.Exe @pyArgs -m venv (Join-Path $backend '.venv')
+  if ($LASTEXITCODE -ne 0) { throw 'venv creation failed' }
+}
+& $venvPython -m pip install --upgrade pip
+& $venvPython -m pip install -e "$backend[dev]"
+if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
+
+Write-Host '== Desktop (npm) ==' -ForegroundColor Cyan
+Push-Location $desktop
+try {
+  npm install
+  if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+} finally { Pop-Location }
+
+Write-Host ''
+Write-Host 'Setup complete. Next: .\scripts\verify.ps1   then   .\scripts\dev.ps1' -ForegroundColor Green

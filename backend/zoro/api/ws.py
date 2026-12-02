@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+
+from zoro import __version__
+from zoro.core.events import Event, offer
+from zoro.security.tokens import tokens_match
+from zoro.services import Services
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+PHASE1_CHAT_NOTICE = (
+    "Message received. My reasoning engine isn't connected yet — Claude and Ollama "
+    "integration arrives in Phase 2, so I can't answer this properly today."
+)
+
+
+class PingMessage(BaseModel):
+    type: Literal["ping"]
+
+
+class ChatPayload(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class ChatMessage(BaseModel):
+    type: Literal["chat.message"]
+    data: ChatPayload
+
+
+ClientMessage = Annotated[PingMessage | ChatMessage, Field(discriminator="type")]
+_client_message = TypeAdapter(ClientMessage)
+
+
+def origin_allowed(origin: str | None, allowed: list[str]) -> bool:
+    # Browsers always send Origin; non-browser local clients may omit it but still need the token.
+    return origin is None or origin in allowed
+
+
+@router.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket) -> None:
+    svc: Services = ws.app.state.services
+    expected: str = ws.app.state.api_token
+    if not origin_allowed(ws.headers.get("origin"), svc.config.allowed_origins):
+        log.warning("Rejected WebSocket from origin %r", ws.headers.get("origin"))
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    if not tokens_match(ws.query_params.get("token"), expected):
+        log.warning("Rejected WebSocket with missing or invalid token")
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    await ws.accept()
+    queue = svc.bus.subscribe()
+    latest = svc.metrics.latest
+    offer(
+        queue,
+        {
+            "type": "hello",
+            "data": {
+                "version": __version__,
+                "state": svc.state.current.model_dump(mode="json"),
+                "metrics": latest.model_dump(mode="json") if latest else None,
+            },
+        },
+    )
+    sender = asyncio.create_task(_pump(ws, queue))
+    log.info("UI connected (%d client(s))", svc.bus.subscriber_count)
+    try:
+        while True:
+            raw = await ws.receive_text()
+            reply = handle_client_message(raw)
+            if reply is not None:
+                offer(queue, reply)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        sender.cancel()
+        svc.bus.unsubscribe(queue)
+        log.info("UI disconnected (%d client(s))", svc.bus.subscriber_count)
+
+
+async def _pump(ws: WebSocket, queue: asyncio.Queue[Event]) -> None:
+    try:
+        while True:
+            await ws.send_json(await queue.get())
+    except (WebSocketDisconnect, RuntimeError):
+        pass  # socket closed; the receive loop handles cleanup
+
+
+def handle_client_message(raw: str) -> dict[str, Any] | None:
+    try:
+        message = _client_message.validate_json(raw)
+    except ValidationError as exc:
+        return {"type": "error", "data": {"message": f"Invalid message: {exc.error_count()} error(s)"}}
+    if isinstance(message, PingMessage):
+        return {"type": "pong"}
+    log.info("Chat message received (%d chars)", len(message.data.text))
+    return {
+        "type": "chat.response",
+        "data": {"reply_to": message.data.id, "text": PHASE1_CHAT_NOTICE, "kind": "system"},
+    }
