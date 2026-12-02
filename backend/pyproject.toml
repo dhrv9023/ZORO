@@ -30,6 +30,7 @@ dev = [
 # Voice engines are optional and imported lazily, so text chat never needs them.
 voice-audio = ["sounddevice>=0.5"]
 voice-stt = ["faster-whisper>=1.1", "numpy>=1.26"]
+voice-tts = ["piper-tts>=1.3"]
 
 [project.scripts]
 zoro-backend = "zoro.__main__:main"

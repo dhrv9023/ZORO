@@ -26,6 +26,7 @@ Piper or openWakeWord, which only the Victus can verify.
 | 3.1 Voice architecture: state machine, interfaces, settings, schemas, fakes | ✅ written | ✅ `test_voice_foundation.py` | ✅ passed (fakes) |
 | 3.2 Audio devices, PortAudio adapter, VAD, microphone stream, recorder | ✅ written | ✅ `test_voice_audio.py` | ✅ passed (fakes + stub `sounddevice`) |
 | 3.3 Speech-to-text: faster-whisper engine, model store, consent-gated download, CPU fallback | ✅ written | ✅ `test_voice_stt.py` | ✅ passed (fake `faster_whisper`) |
+| 3.4 Text-to-speech (Piper), sentence chunking, voice choice, interruptible playback | ✅ written | ✅ `test_voice_tts.py` | ✅ passed (fake `piper`, fake speaker) |
 
 ### Execution log (office laptop, scratch venv, fakes only)
 
@@ -63,6 +64,20 @@ Piper or openWakeWord, which only the Victus can verify.
   disk is measured.
 - Whether `faster_whisper.utils.download_model(size, output_dir=...)`, `WhisperModel(..., local_files_only=True)`
   and the CUDA error texts match the installed faster-whisper version is **not verified**.
+
+### 3.4 notes
+
+- **Voices are whatever is in `%LOCALAPPDATA%\ZORO\voices`** (a `.onnx` plus its `.onnx.json`). ZORO
+  lists only those files, reads the language from each config, and never downloads or invents a voice.
+  If no Hindi voice is installed, Hindi replies use an English voice and the UI says so.
+- Reads the AI's reply text with markdown, URLs, emoji and code blocks removed; nothing is rewritten.
+  Sentences are spoken as they stream in, with synthesis one sentence ahead of playback.
+- Playback is one stream at a time (a lock), written in 100 ms slices; **stop aborts the speaker
+  stream immediately** and cancels synthesis. Stopping speech never cancels an AI turn by itself.
+- Piper's Python API changed between 1.2 and 1.3; both are handled. **Neither was run against the real
+  package.** `piper-tts` 1.3+ is **GPL-3.0** and every voice has its own licence: check before redistributing.
+- Hinglish (Roman Hindi) text read by an English or Hindi voice may be mispronounced. The voice used
+  for Hinglish is a setting (`voice_hinglish_voice`, default English) to be judged by ear on the Victus.
 
 ## Phase 2 — AI brain
 
