@@ -14,6 +14,7 @@ from zoro import __version__
 from zoro.api import routes, ws
 from zoro.config import AppConfig
 from zoro.intelligence.registry import ProviderFactory
+from zoro.memory.retention import retention_loop
 from zoro.security.keystore import KeyringBackend
 from zoro.services import Services
 
@@ -32,7 +33,12 @@ def create_app(
         svc = Services.create(config, keyring_backend, provider_factory)
         await svc.db.run(svc.keys.register_all)
         app.state.services = svc
-        tasks = [asyncio.create_task(svc.metrics.run(), name="metrics")]
+        tasks = [
+            asyncio.create_task(svc.metrics.run(), name="metrics"),
+            asyncio.create_task(
+                retention_loop(svc.db, svc.conversations, svc.usage, svc.settings), name="retention"
+            ),
+        ]
         if config.parent_pid and on_parent_exit:
             tasks.append(
                 asyncio.create_task(

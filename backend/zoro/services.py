@@ -7,7 +7,10 @@ from zoro.config import AppConfig
 from zoro.core.events import EventBus
 from zoro.core.state import StateManager
 from zoro.intelligence.registry import ProviderFactory, ProviderRegistry
+from zoro.memory.conversations import ConversationStore
 from zoro.memory.database import Database
+from zoro.memory.memories import MemoryStore
+from zoro.memory.usage import UsageLedger
 from zoro.memory.provider_settings import ProviderSettingsStore
 from zoro.memory.settings_store import SettingsStore
 from zoro.security.keystore import KeyringBackend, KeyStore
@@ -24,6 +27,9 @@ class Services:
     provider_settings: ProviderSettingsStore
     keys: KeyStore
     providers: ProviderRegistry
+    conversations: ConversationStore
+    memories: MemoryStore
+    usage: UsageLedger
     metrics: MetricsService
     health: HealthService
     started_at: float = field(default_factory=time.monotonic)
@@ -53,6 +59,9 @@ class Services:
             providers=ProviderRegistry(
                 config, db, keys, provider_settings, settings, factory=provider_factory
             ),
+            conversations=ConversationStore(db),
+            memories=MemoryStore(db),
+            usage=UsageLedger(db),
             metrics=MetricsService(config, bus),
             health=HealthService(config, db, settings),
         )

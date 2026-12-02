@@ -27,6 +27,85 @@ MIGRATIONS: list[Migration] = [
         updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
     """,
+    # v2 (Phase 2): conversations, memories with full-text search, usage ledger
+    [
+        """
+        CREATE TABLE conversations (
+            id         TEXT PRIMARY KEY,
+            title      TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        )
+        """,
+        "CREATE INDEX idx_conversations_updated ON conversations(updated_at)",
+        """
+        CREATE TABLE messages (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+            role            TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'notice')),
+            content         TEXT NOT NULL,
+            status          TEXT NOT NULL DEFAULT 'complete'
+                            CHECK (status IN ('complete', 'partial', 'error', 'cancelled')),
+            provider        TEXT,
+            model           TEXT,
+            location        TEXT CHECK (location IS NULL OR location IN ('local', 'cloud')),
+            language        TEXT,
+            tools_json      TEXT,
+            created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        )
+        """,
+        "CREATE INDEX idx_messages_conversation ON messages(conversation_id, id)",
+        """
+        CREATE TABLE memories (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            content      TEXT NOT NULL,
+            kind         TEXT NOT NULL DEFAULT 'fact' CHECK (kind IN ('fact', 'preference', 'note')),
+            source       TEXT NOT NULL DEFAULT 'assistant' CHECK (source IN ('assistant', 'user')),
+            created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            last_used_at TEXT
+        )
+        """,
+        """
+        CREATE VIRTUAL TABLE memories_fts USING fts5(
+            content, content='memories', content_rowid='id', tokenize='trigram'
+        )
+        """,
+        """
+        CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
+            INSERT INTO memories_fts(rowid, content) VALUES (new.id, new.content);
+        END
+        """,
+        """
+        CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
+            INSERT INTO memories_fts(memories_fts, rowid, content) VALUES ('delete', old.id, old.content);
+        END
+        """,
+        """
+        CREATE TRIGGER memories_au AFTER UPDATE OF content ON memories BEGIN
+            INSERT INTO memories_fts(memories_fts, rowid, content) VALUES ('delete', old.id, old.content);
+            INSERT INTO memories_fts(rowid, content) VALUES (new.id, new.content);
+        END
+        """,
+        """
+        CREATE TABLE usage_ledger (
+            id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            month              TEXT NOT NULL,
+            provider           TEXT NOT NULL,
+            model              TEXT NOT NULL,
+            cost_class         TEXT NOT NULL CHECK (cost_class IN ('free', 'paid', 'unknown')),
+            input_tokens       INTEGER NOT NULL DEFAULT 0,
+            output_tokens      INTEGER NOT NULL DEFAULT 0,
+            cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
+            cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+            estimated          INTEGER NOT NULL DEFAULT 0,
+            cost_usd           REAL NOT NULL DEFAULT 0,
+            conversation_id    TEXT
+        )
+        """,
+        "CREATE INDEX idx_usage_month ON usage_ledger(month, provider)",
+    ],
 ]
 
 

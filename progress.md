@@ -1,6 +1,6 @@
 # ZORO — Progress
 
-_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.2 written)_
+_Last updated: 2026-12-02 (Phase 2 in progress: milestones 2.1–2.3 written)_
 
 ## How to read this file
 
@@ -20,7 +20,7 @@ separate states:
 |---|---|---|---|
 | 2.1 Phase 1 hardening, AI settings, secure key storage | ✅ written | ✅ 14 new (`test_foundation_p2.py`) + 1 updated | ⏳ not run |
 | 2.2 Provider layer (Ollama, Groq/OpenRouter/custom, Gemini, Claude, fake) | ✅ written | ✅ 20 new (`test_providers.py`) | ⏳ not run |
-| 2.3 Conversation + memory storage, usage ledger, retention | ⏳ | ⏳ | ⏳ |
+| 2.3 Conversation + memory storage, usage ledger, retention | ✅ written | ✅ 10 new functions / 20 cases (`test_storage.py`) | ⏳ not run |
 | 2.4 Tool registry + Phase 2 tools | ⏳ | ⏳ | ⏳ |
 | 2.5 Context builder, language detection, router, budget guard, orchestrator | ⏳ | ⏳ | ⏳ |
 | 2.6 REST + WebSocket streaming protocol | ⏳ | ⏳ | ⏳ |
@@ -84,6 +84,27 @@ separate states:
   - A rate limit pauses it for `retry-after` (capped at 5 min).
   - A rejected key disables it until the key is changed.
   - Bad requests don't count against provider health.
+
+### 2.3 details
+
+- **Migration v2** adds these tables:
+  - `conversations`
+  - `messages`: role `user`, `assistant` or `notice`; status `complete`, `partial`, `error` or `cancelled`; provider, model and location badge; language; tool summary.
+  - `memories`
+  - `memories_fts`: FTS5 with the trigram tokenizer, kept in sync by insert/delete/update triggers.
+  - `usage_ledger`
+- **Conversations**:
+  - Titles come from the first message.
+  - API-key-shaped text is masked before anything is stored.
+  - History for model context includes only user and assistant turns that have content.
+  - Deleting a conversation deletes its messages too.
+- **Memories**:
+  - At most 500 characters each and 2,000 in total. Exact duplicates are merged.
+  - **Anything that looks secret is refused**: API keys, tokens, private keys, password or PIN phrases in English or Hindi, card numbers that pass the Luhn check, and 12-digit ID numbers.
+  - Search uses trigram matching, so substrings work in English, Devanagari and Roman Hindi. Queries shorter than 3 characters fall back to `LIKE`.
+- **Usage ledger**: one row per provider request. It powers the monthly paid-spend total and the per-provider summary, and records when token counts were estimated.
+- **Retention**: every 6 hours, conversations older than `history_retention_days` (default 90) are purged, and usage rows older than 400 days.
+- **Needs checking on the Victus**: the trigram tokenizer requires SQLite 3.34 or newer with FTS5. The Python 3.11+ Windows builds include both. `verify.ps1` will reveal it if not.
 
 ## Phase 1 — Foundation (code complete, not executed)
 

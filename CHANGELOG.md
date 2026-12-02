@@ -22,6 +22,11 @@ All notable changes to ZORO are documented here. Format: [Keep a Changelog](http
 - Provider registry with a model-list cache and a per-provider circuit breaker.
 - Dependencies: `anthropic`, `google-genai`, `openai`.
 
+### Added (2.3)
+- Database migration v2: conversations, messages, memories with FTS5 trigram search, and a usage ledger.
+- Conversation, memory and usage stores, plus a background retention purge.
+- Secret filter: memories that look like secrets are refused, and keys are masked in stored chat text.
+
 ### Changed (2.1)
 - Event bus: events can be non-droppable. A window that overflows on them is disconnected rather than silently losing data.
 - `state` events are non-droppable.
