@@ -15,6 +15,9 @@ HARD_MAX_RECORD_S = (
 )
 LEVEL_EMIT_HZ = 15.0  # how often `voice.level` is published
 LAST_RECORDING_TTL_S = 120.0  # a kept recording (for "retry") is dropped after this long
+# A peak this low (about six steps of 16-bit audio) is not a quiet room but a muted or blocked
+# microphone: measured on the target laptop, a muted input delivers samples within +/-2.
+SILENT_PEAK = 0.0002
 MIN_SPEECH_MS = 250  # less than this of speech is treated as noise, not an utterance
 MAX_SENTENCE_CHARS = 300
 MIN_SENTENCE_CHARS = 12

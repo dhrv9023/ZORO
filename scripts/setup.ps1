@@ -2,11 +2,14 @@
 .SYNOPSIS
   One-time setup: creates backend\.venv, installs Python and npm dependencies.
   Changes nothing outside the repository (no system or PATH changes).
+.PARAMETER Gpu
+  With -Voice: also install NVIDIA's CUDA libraries (about 1.2 GB) so speech recognition runs on
+  an NVIDIA GPU. Without them ZORO uses the CPU.
 .PARAMETER Voice
   Also install the optional voice packages (microphone, faster-whisper, Piper, openWakeWord).
   No speech model or voice is downloaded by this; see VOICE.md. Note: piper-tts 1.3+ is GPL-3.0.
 #>
-param([switch]$Voice)
+param([switch]$Voice, [switch]$Gpu)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $backend = Join-Path $root 'backend'
@@ -46,6 +49,12 @@ if ($Voice) {
   Write-Host '== Voice packages (optional) ==' -ForegroundColor Cyan
   & $venvPython -m pip install -e "$backend[voice]"
   if ($LASTEXITCODE -ne 0) { throw 'voice pip install failed (see VOICE.md > Troubleshooting)' }
+}
+
+if ($Gpu) {
+  Write-Host '== CUDA libraries for speech recognition (optional) ==' -ForegroundColor Cyan
+  & $venvPython -m pip install -e "$backend[voice-gpu]"
+  if ($LASTEXITCODE -ne 0) { throw 'CUDA library install failed' }
 }
 
 Write-Host '== Desktop (npm) ==' -ForegroundColor Cyan

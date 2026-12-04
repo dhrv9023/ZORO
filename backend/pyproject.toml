@@ -32,6 +32,11 @@ voice-audio = ["sounddevice>=0.5"]
 voice-stt = ["faster-whisper>=1.1", "numpy>=1.26"]
 voice-tts = ["piper-tts>=1.3"]
 voice-wake = ["openwakeword>=0.6", "numpy>=1.26"]
+# NVIDIA's cuBLAS and cuDNN, so faster-whisper can use an NVIDIA GPU. About 1.2 GB; optional.
+voice-gpu = [
+  "nvidia-cublas-cu12>=12,<13; sys_platform == 'win32'",
+  "nvidia-cudnn-cu12>=9,<10; sys_platform == 'win32'",
+]
 voice = [
   "sounddevice>=0.5",
   "faster-whisper>=1.1",

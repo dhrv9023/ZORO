@@ -38,6 +38,7 @@ from zoro.voice.config import (
     LAST_RECORDING_TTL_S,
     LEVEL_EMIT_HZ,
     MIN_SPEECH_MS,
+    SILENT_PEAK,
     STT_MODELS,
 )
 from zoro.voice.exceptions import (
@@ -70,6 +71,7 @@ from zoro.voice.models import (
     VoiceStop,
     event,
 )
+from zoro.voice.pcm import peak
 from zoro.voice.playback import Player
 from zoro.voice.session import (
     DEFAULT_ERROR_SPEECH,
@@ -371,8 +373,12 @@ class VoiceManager:
             reply.first_delta_at = time.perf_counter()
         if reply.silent or reply.aborted:
             return
-        if reply.pipeline is None and not self._start_pipeline(reply):
-            return
+        if reply.pipeline is None:
+            if not text.strip():
+                return  # wait for words: they decide which voice speaks
+            reply.language = _spoken_language(text, reply.language)
+            if not self._start_pipeline(reply):
+                return
         assert reply.pipeline is not None
         reply.pipeline.feed(text)
 
@@ -659,12 +665,22 @@ class VoiceManager:
             reason=rec.reason.value,
         )
         if rec.speech_ms < MIN_SPEECH_MS or not rec.pcm:
+            muted = bool(rec.pcm) and peak(rec.pcm) <= SILENT_PEAK
             self._emit(
                 "voice.transcription.failed",
                 id=rec_id,
                 code="empty",
-                message="I didn't hear anything.",
-                hint="Check the microphone in Settings → Voice, or speak closer to it.",
+                message=(
+                    "The microphone delivered only silence."
+                    if muted
+                    else "I didn't hear anything."
+                ),
+                hint=(
+                    "Check the microphone mute key and the input volume in Windows Sound settings, "
+                    "or choose another microphone in Settings → Voice."
+                    if muted
+                    else "Check the microphone in Settings → Voice, or speak closer to it."
+                ),
             )
             self._go_rest()
             return None
@@ -1398,6 +1414,19 @@ class VoiceManager:
         await self.apply_settings(new)
         self._emit("voice.settings", settings=new.model_dump(mode="json"))
         return new
+
+
+def _spoken_language(text: str, turn_language: str) -> str:
+    """The language to pick a voice for, judged from the script of what will actually be read.
+
+    The input language is only a hint: a model may answer a Hinglish question in Devanagari, which
+    an English voice cannot read, or answer Hindi speech in Roman letters.
+    """
+    if any("\u0900" <= ch <= "\u097f" for ch in text):
+        return "hi"
+    if turn_language == "hi" and any(ch.isascii() and ch.isalpha() for ch in text):
+        return "hinglish"
+    return turn_language
 
 
 def _reply_language(language: str | None) -> str:

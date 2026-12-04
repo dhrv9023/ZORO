@@ -2,6 +2,28 @@
 
 All notable changes to ZORO are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] — Voice on real hardware — 2026-12-04
+
+### Added
+- `voice-gpu` extra and `setup.ps1 -Gpu`; ZORO finds the pip-installed CUDA libraries by itself.
+- `voice check packages|model|voices`, and a microphone test that shows levels and says whether it
+  heard silence, something too quiet, or a signal.
+
+### Fixed
+- Empty, damaged or truncated speech models and empty voice files are no longer treated as installed;
+  a complete model is never downloaded again.
+- Automatic language detection chooses only English or Hindi. Hindi heard as Urdu, and live Hinglish
+  heard as Indonesian, were otherwise written as nonsense.
+- The speaking voice follows the script of the reply (Devanagari is read by a Hindi voice).
+- A muted microphone is reported as "delivered only silence", with what to check.
+- The speaking animation: its bars were piling up at the top of the reactor.
+- `verify-voice.ps1` no longer fails with a SyntaxError in Windows PowerShell 5.1.
+
+### Verified on the Victus
+Whisper Small on CPU and GPU, Piper in English and Hindi, both speakers, the full pipeline with
+synthesised input, interruption, and the desktop voice states, and one live English question. **Live
+Hinglish was misheard in three attempts; live Hindi is untried.** No "Hey Zoro" wake-word model exists; push-to-talk is the way in.
+
 ## [0.3.0] — Phase 3: Voice — 2026-12-02 (code complete; **not hardware-verified**, no "Hey Zoro" model)
 
 Backend and frontend tests were run on the office laptop against fake engines only (see progress.md). Nothing

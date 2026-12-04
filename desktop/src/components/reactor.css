@@ -110,6 +110,9 @@
 .reactor[data-state="thinking"] .r-think { opacity: 1; }
 
 /* SPEAKING: radial waveform */
+/* Each bar sits in a group rotated about the reactor centre. The blanket fill-box rule above would
+   turn each group about itself instead, piling every bar up at twelve o'clock. */
+.reactor svg .r-wave g { transform-box: view-box; transform-origin: 0 0; }
 .r-wave line {
   stroke: currentColor;
   stroke-width: 3;

@@ -144,7 +144,7 @@ def test_missing_hindi_voice_is_reported_not_faked() -> None:
 def add_voice(config: AppConfig, voice_id: str, code: str = "en_US", rate: int = 22050) -> None:
     folder = voices_dir(config)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{voice_id}.onnx").write_bytes(b"")
+    (folder / f"{voice_id}.onnx").write_bytes(b"onnx")
     family = code.split("_")[0]
     (folder / f"{voice_id}.onnx.json").write_text(
         json.dumps(
@@ -228,9 +228,9 @@ def test_piper_discovers_only_voices_that_are_really_there(config: AppConfig) ->
     folder = voices_dir(config)
     add_voice(config, "en_US-amy-medium")
     add_voice(config, "hi_IN-pratham-medium", "hi_IN")
-    (folder / "en_GB-nojson-low.onnx").write_bytes(b"")  # no config: language unknown, skipped
-    (folder / "bad name!.onnx").write_bytes(b"")
-    (folder / "broken-voice-low.onnx").write_bytes(b"")
+    (folder / "en_GB-nojson-low.onnx").write_bytes(b"onnx")  # no config: language unknown, skipped
+    (folder / "bad name!.onnx").write_bytes(b"onnx")
+    (folder / "broken-voice-low.onnx").write_bytes(b"onnx")
     (folder / "broken-voice-low.onnx.json").write_text("{not json")
     engine = PiperEngine(config, FakePiper().loader)
     voices = engine.voices()

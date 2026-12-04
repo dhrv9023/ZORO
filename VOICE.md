@@ -50,6 +50,50 @@ Where things live (override the base folder with `ZORO_DATA_DIR`):
 %LOCALAPPDATA%\ZORO\models\wakeword\         (optional) put your wake-word model here
 ```
 
+### Verified setup on the target laptop (4 December 2026)
+
+Windows 11, Ryzen 5 8645HS, RTX 2050 (4 GB), Python 3.13, faster-whisper 1.2.1, ctranslate2 4.9.1,
+piper-tts 1.8.0, `nvidia-cublas-cu12` 12.9 and `nvidia-cudnn-cu12` 9.29.
+
+```powershell
+.\scripts\setup.ps1 -Voice -Gpu
+cd backend
+.\.venv\Scripts\python -m zoro voice download-stt small     # about 486 MB on disk
+```
+
+Then put the voices in `%LOCALAPPDATA%\ZORO\voices` (both files for each), from
+<https://huggingface.co/rhasspy/piper-voices>:
+
+| Voice | Language | Dataset licence |
+|---|---|---|
+| `en_US-ljspeech-medium` | English | Public domain |
+| `hi_IN-priyamvada-medium` | Hindi | **CC BY-NC-SA 4.0**: personal, non-commercial use; do not bundle it |
+
+Voices are not part of this repository. Measured, with `qwen2.5:3b` loaded in Ollama:
+
+| Measure | CPU | GPU |
+|---|---|---|
+| Transcribing a 3-4 s clip (model loaded) | 3-4 s | 0.4-0.7 s |
+| First transcription, including model load | 4-5 s | about 2 s |
+| Audio submitted to first spoken word (warm) | about 3.7 s | about 1 s |
+
+Peak GPU memory was 2.8 of 4 GB. These used synthesised speech as input, not a live voice, so they
+say nothing about recognition accuracy on real speech.
+
+### Live voice on the target laptop (4 December 2026)
+
+| Attempt | Setting | ZORO heard | Result |
+|---|---|---|---|
+| English question | Automatic | "What is that day today?" | Close enough (confirmed by the speaker); answered aloud |
+| Hinglish | Automatic | "TAHKIN NEWS BATAU", detected as Indonesian | Wrong; led to restricting automatic detection to English or Hindi |
+| Hinglish, after that change | Automatic | "I think I accept it" (English, 0.44) | Wrong |
+| Hinglish | Hinglish | "I am gal what abbey." | Wrong |
+
+**Live Hinglish recognition is not reliable yet.** In every attempt the laptop microphone delivered exact
+zeros around the words and only about 1 s of speech was detected, so the driver's noise suppression may be
+clipping speech (not proven). Worth trying: turn off the microphone's audio enhancements in Windows, set
+*Language you speak* to Hindi, or a larger model. Live Hindi has not been tried.
+
 ## 2. Speech recognition models
 
 ZORO never downloads a model by itself. At first use the UI shows what you would get and asks:

@@ -22,18 +22,12 @@ Write-Host '== Machine ==' -ForegroundColor Cyan
 try { nvidia-smi --query-gpu=name,memory.total,memory.used,driver_version --format=csv,noheader } catch { 'nvidia-smi not found (CPU-only is fine)' }
 try { ollama --version } catch { 'ollama not found' }
 
+# The checks live in Python (`zoro voice check`): inline Python passed with -c loses its quotes
+# in Windows PowerShell 5.1.
 Write-Host "`n== Python packages ==" -ForegroundColor Cyan
-$probe = @'
-import importlib.util, sys
-for name in ("sounddevice", "faster_whisper", "ctranslate2", "piper", "openwakeword", "numpy"):
-    print(f"{name:<15}", "installed" if importlib.util.find_spec(name) else "MISSING")
-try:
-    import ctranslate2
-    print("CUDA devices   ", ctranslate2.get_cuda_device_count())
-except Exception as exc:
-    print("CUDA devices    unknown:", exc)
-'@
-& $py -c $probe
+& $py -m zoro voice check packages
+Add-Result 'voice packages import' ($LASTEXITCODE -eq 0) 'install with .\scripts\setup.ps1 -Voice'
+try { & $py -c 'import ctranslate2; print(ctranslate2.get_cuda_device_count())' 2>$null | ForEach-Object { "CUDA devices    $_" } } catch { 'CUDA devices    unknown' }
 
 Write-Host "`n== Engine status ==" -ForegroundColor Cyan
 & $py -m zoro voice status
@@ -42,19 +36,23 @@ Write-Host ''
 & $py -m zoro voice devices
 Add-Result 'audio devices listed' ($LASTEXITCODE -eq 0) 'needs sounddevice + a microphone and speaker'
 Write-Host ''
-& $py -m zoro voice voices
-Add-Result 'speech voices installed' ($LASTEXITCODE -eq 0) 'needs piper-tts and a voice in %LOCALAPPDATA%\ZORO\voices'
+& $py -m zoro voice check model
+Add-Result 'speech model downloaded' ($LASTEXITCODE -eq 0) 'python -m zoro voice download-stt <size>'
+Write-Host ''
+& $py -m zoro voice check voices
+Add-Result 'speech voice files' ($LASTEXITCODE -eq 0) 'a .onnx and .onnx.json in %LOCALAPPDATA%\ZORO\voices'
 
 if ($Tests) {
   Write-Host "`n== Voice tests (fake engines) ==" -ForegroundColor Cyan
-  & $py -m pytest -q tests/test_voice_foundation.py tests/test_voice_audio.py tests/test_voice_stt.py tests/test_voice_tts.py tests/test_voice_manager.py tests/test_voice_wakeword.py tests/test_voice_cli.py tests/test_voice_security.py tests/test_voice_cancel_safety.py
+  & $py -m pytest -q tests/test_voice_foundation.py tests/test_voice_audio.py tests/test_voice_stt.py tests/test_voice_tts.py tests/test_voice_manager.py tests/test_voice_wakeword.py tests/test_voice_cli.py tests/test_voice_security.py tests/test_voice_cancel_safety.py tests/test_voice_models.py
   Add-Result 'voice tests' ($LASTEXITCODE -eq 0)
 }
 
 if ($Hardware) {
-  Write-Host "`n== Microphone (speak for 3 seconds) ==" -ForegroundColor Cyan
-  & $py -m zoro voice mic-test 3
-  Add-Result 'microphone level' ($LASTEXITCODE -eq 0) 'a silent room can fail this: make some noise'
+  Write-Host "`n== Microphone (wait for SPEAK NOW) ==" -ForegroundColor Cyan
+  & $py -m zoro voice mic-test 5
+  $mic = $LASTEXITCODE
+  Add-Result 'microphone level' ($mic -eq 0) $(if ($mic -eq 0) { 'sound reached ZORO (not a recognition check)' } elseif ($mic -eq 1) { 'silent or too quiet' } elseif ($mic -eq 3) { 'device failure' } else { "the test itself failed (exit $mic)" })
   Write-Host "`n== Speaker ==" -ForegroundColor Cyan
   & $py -m zoro voice speak-test
   Add-Result 'speaks aloud' ($LASTEXITCODE -eq 0) 'did you HEAR it? this only checks it ran'

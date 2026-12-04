@@ -15,6 +15,22 @@ separate states:
 The Phase 1 and 2 sections below were written before anything had run. The Phase 3 section records
 what has been executed since, which is automated tests only unless it says otherwise.
 
+## Phase 3 on the Victus — 2026-12-04
+
+| Item | Status |
+|---|---|
+| Whisper Small installed and loaded (CPU and CUDA) | Verified |
+| Piper voices (English, Hindi), audible on both speakers | Verified (heard by the user) |
+| Pipeline: audio, Whisper, orchestrator, Ollama, Piper, speaker | Verified with synthesised input |
+| Interruption, voice states in the app, settings after restart, missing device and model errors | Verified |
+| Live voice, English, microphone to spoken answer | Verified once (command line pipeline) |
+| **Live voice, Hinglish** | **Failed in 3 of 3 attempts** |
+| Live voice, Hindi | Not tried |
+| Push-to-talk from the app window with a live voice | Not verified |
+| "Hey Zoro" wake word | Pending: no model; training needs Linux or Colab |
+
+Next: turn off the microphone's audio enhancements, then retry Hinglish and Hindi with push-to-talk in the app.
+
 ## Phase 3 — Voice intelligence
 
 Backend tests for Phase 3 are executed on the office laptop in a throwaway virtual environment

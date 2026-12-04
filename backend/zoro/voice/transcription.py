@@ -15,8 +15,11 @@ import contextlib
 import gc
 import importlib
 import importlib.util
+import json
 import logging
+import os
 import shutil
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -57,6 +60,7 @@ BEAM_SIZE = {"fast": 1, "balanced": 3, "accurate": 5}
 LOW_LOGPROB = -1.0  # mean segment log-probability below this is flagged as low confidence
 NO_SPEECH_DROP = 0.8  # segments this likely to be silence are discarded
 NO_SPEECH_LOW = 0.6
+AUTO_LANGUAGES = ("en", "hi")  # what "automatic" may choose between
 
 
 # --- settings -> request -------------------------------------------------------------------------
@@ -94,6 +98,8 @@ def build_request(settings: UserSettings) -> TranscribeRequest:
 # --- model store ---------------------------------------------------------------------------------
 
 _REQUIRED = ("model.bin", "config.json")
+# Written after a completed download: the size of every file, so later truncation is noticed.
+_MANIFEST = "zoro-manifest.json"
 
 
 class ModelStatus(BaseModel):
@@ -112,9 +118,40 @@ def model_dir(config: AppConfig, size: str) -> Path:
     return stt_models_dir(config) / size
 
 
+def folder_problem(folder: Path) -> str | None:
+    """Why this folder is not a usable model, or None if it looks complete."""
+    for name in _REQUIRED:
+        path = folder / name
+        if not path.is_file():
+            return f"{name} is missing"
+        if path.stat().st_size == 0:
+            return f"{name} is empty"
+    try:
+        json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "config.json is damaged"
+    manifest = folder / _MANIFEST
+    if manifest.is_file():
+        try:
+            expected = dict(json.loads(manifest.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            return f"{_MANIFEST} is damaged"
+        for name, size in expected.items():
+            path = folder / name
+            if not path.is_file() or path.stat().st_size != size:
+                return f"{name} is incomplete or was changed"
+    return None
+
+
+def write_manifest(folder: Path) -> None:
+    files = (p for p in folder.iterdir() if p.is_file() and p.name != _MANIFEST)
+    sizes = {p.name: p.stat().st_size for p in files}
+    (folder / _MANIFEST).write_text(json.dumps(sizes), encoding="utf-8")
+
+
 def is_downloaded(config: AppConfig, size: str) -> bool:
     folder = model_dir(config, size)
-    return folder.is_dir() and all((folder / name).is_file() for name in _REQUIRED)
+    return folder.is_dir() and folder_problem(folder) is None
 
 
 def folder_size_bytes(folder: Path) -> int:
@@ -188,6 +225,8 @@ class ModelDownloader:
         if self.active is not None:
             raise ModelDownloadFailed(f"The {self.active} model is already downloading")
         final = model_dir(self._config, size)
+        if is_downloaded(self._config, size):
+            return final  # nothing to do: never fetch a complete model again
         partial = final.with_name(size + ".partial")
         approx_total = STT_MODELS[size].approx_download_mb * 1_000_000
         partial.parent.mkdir(parents=True, exist_ok=True)
@@ -212,10 +251,12 @@ class ModelDownloader:
                 f"Downloading the {size} model failed: {exc}",
                 "Check the internet connection and retry; the download resumes where it stopped.",
             ) from exc
-        if not all((partial / name).is_file() for name in _REQUIRED):
+        problem = folder_problem(partial)
+        if problem is not None:
             raise ModelDownloadFailed(
-                f"The {size} download finished but files are missing; retry the download."
+                f"The {size} download finished but {problem}; retry the download."
             )
+        write_manifest(partial)
         if final.exists():
             shutil.rmtree(final)
         partial.rename(final)
@@ -232,6 +273,30 @@ Loader = Callable[[str], Any]
 
 def _default_loader(name: str) -> Any:
     return importlib.import_module(name)
+
+
+def add_cuda_library_dirs() -> list[str]:
+    """Put NVIDIA's pip-installed cuBLAS/cuDNN DLL folders on PATH (Windows).
+
+    `nvidia-cublas-cu12` and `nvidia-cudnn-cu12` install DLLs where Windows does not look.
+    CTranslate2 loads them by name when it first runs on the GPU, so PATH has to include them.
+    """
+    if sys.platform != "win32":
+        return []
+    spec = importlib.util.find_spec("nvidia")
+    if spec is None or not spec.submodule_search_locations:
+        return []
+    found = [
+        str(folder)
+        for root in spec.submodule_search_locations
+        for folder in sorted(Path(root).glob("*/bin"))
+        if any(folder.glob("*.dll"))
+    ]
+    current = os.environ.get("PATH", "").split(os.pathsep)
+    missing = [f for f in found if f not in current]
+    if missing:
+        os.environ["PATH"] = os.pathsep.join([*missing, *current])
+    return found
 
 
 def _is_gpu_runtime_problem(exc: BaseException) -> bool:
@@ -313,10 +378,16 @@ class FasterWhisperEngine:
         info["planned_device"] = self.planned_device(request.device)
         if not is_downloaded(self._config, request.model):
             size = STT_MODELS[request.model].approx_download_mb
+            folder = model_dir(self._config, request.model)
+            problem = folder_problem(folder) if folder.is_dir() else None
             return EngineStatus(
                 engine=self.name,
                 status="model_missing",
-                detail=f"The '{request.model}' speech model is not downloaded (about {size} MB)",
+                detail=(
+                    f"The '{request.model}' speech model is damaged: {problem}"
+                    if problem
+                    else f"The '{request.model}' speech model is not downloaded (about {size} MB)"
+                ),
                 hint="Settings → Voice → Speech recognition → Download model",
                 info=info,
             )
@@ -350,6 +421,8 @@ class FasterWhisperEngine:
         if order == ["cuda"]:
             order.append("cpu")
         self.last_fallback = None if request.device == "cpu" else self.last_fallback
+        if "cuda" in order and not self._custom_loader:
+            add_cuda_library_dirs()
         for device in order:
             compute = self._compute(device, request.compute)
             try:
@@ -460,14 +533,25 @@ class FasterWhisperEngine:
         np = self._load_module("numpy")
         audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
         cancel.check()
-        segments, info = model.transcribe(
-            audio,
-            language=request.language,
-            initial_prompt=request.prompt,
-            beam_size=BEAM_SIZE[request.quality],
-            vad_filter=True,
-            condition_on_previous_text=False,
-        )
+
+        def decode(language: str | None) -> tuple[Any, Any]:
+            segments, info = model.transcribe(
+                audio,
+                language=language,
+                initial_prompt=request.prompt,
+                beam_size=BEAM_SIZE[request.quality],
+                vad_filter=True,
+                condition_on_previous_text=False,
+            )
+            return segments, info
+
+        segments, info = decode(request.language)
+        # ZORO's speech languages are English, Hindi and Hinglish. Short or mixed speech is often
+        # detected as something else (Urdu for Hindi; Indonesian was seen for live Hinglish), which
+        # writes nonsense. Segments are decoded lazily, so choosing again here costs little.
+        detected = info
+        if request.language is None and getattr(info, "language", None) not in AUTO_LANGUAGES:
+            segments, info = decode(_closest_language(info))
         texts: list[str] = []
         logprobs: list[float] = []
         no_speech: list[float] = []
@@ -492,12 +576,21 @@ class FasterWhisperEngine:
         return Transcript(
             text=" ".join(texts),
             language=getattr(info, "language", None),
-            language_probability=_opt_float(getattr(info, "language_probability", None)),
+            # Detection's own certainty: a forced second reading would report a misleading 1.0.
+            language_probability=_opt_float(getattr(detected, "language_probability", None)),
             duration_s=float(getattr(info, "duration", 0.0) or 0.0),
             avg_logprob=mean_logprob,
             no_speech_prob=mean_no_speech,
             low_confidence=low,
         )
+
+
+def _closest_language(info: Any) -> str:
+    """English or Hindi, whichever Whisper's detection scored higher (Urdu counts as Hindi)."""
+    if getattr(info, "language", None) == "ur":
+        return "hi"
+    scores = dict(getattr(info, "all_language_probs", None) or [])
+    return "en" if scores.get("en", 0.0) > scores.get("hi", 0.0) + scores.get("ur", 0.0) else "hi"
 
 
 def _opt_float(value: Any) -> float | None:

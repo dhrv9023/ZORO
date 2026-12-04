@@ -83,6 +83,9 @@ class PiperEngine:
             if not _VOICE_ID.match(voice_id):
                 skipped.append(f"{model.name}: unsupported file name")
                 continue
+            if model.stat().st_size == 0:
+                skipped.append(f"{model.name}: the voice model file is empty; download it again")
+                continue
             try:
                 data = json.loads(config_path.read_text(encoding="utf-8"))
                 code = str(data.get("language", {}).get("code") or "")
