@@ -6,6 +6,7 @@ import socket
 import sys
 
 import uvicorn
+from fastapi import FastAPI
 
 from zoro import __version__
 from zoro.app import create_app
@@ -16,6 +17,8 @@ from zoro.security.tokens import generate_token, remove_runtime_file, write_runt
 
 log = logging.getLogger("zoro")
 
+SHUTDOWN_TIMEOUT_S = 5
+
 
 def port_available(host: str, port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -24,6 +27,21 @@ def port_available(host: str, port: int) -> bool:
         except OSError:
             return False
     return True
+
+
+def server_config(app: FastAPI, config: AppConfig) -> uvicorn.Config:
+    return uvicorn.Config(
+        app,
+        host=config.host,
+        port=config.port,
+        log_config=None,
+        access_log=False,
+        ws_max_size=1024 * 1024,
+        lifespan="on",
+        # Without a limit, shutdown can wait forever: when Windows resets a connection (the
+        # desktop shell was killed), asyncio may never detach that client from the server.
+        timeout_graceful_shutdown=SHUTDOWN_TIMEOUT_S,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,17 +79,7 @@ def main(argv: list[str] | None = None) -> int:
             server.should_exit = True
 
     app = create_app(config, token, on_parent_exit=request_shutdown)
-    server = uvicorn.Server(
-        uvicorn.Config(
-            app,
-            host=config.host,
-            port=config.port,
-            log_config=None,
-            access_log=False,
-            ws_max_size=1024 * 1024,
-            lifespan="on",
-        )
-    )
+    server = uvicorn.Server(server_config(app, config))
     try:
         server.run()
     finally:
