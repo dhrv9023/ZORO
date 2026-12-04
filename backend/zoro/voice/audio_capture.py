@@ -15,6 +15,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import partial
 from typing import Any
 
 from zoro.voice.cancel import CancelToken
@@ -32,6 +33,7 @@ from zoro.voice.exceptions import (
 )
 from zoro.voice.interfaces import AudioBackend, InputHandle
 from zoro.voice.pcm import decimate, rms
+from zoro.voice.threads import to_thread_complete
 from zoro.voice.vad import EnergyVad, Phase, UtteranceDetector
 
 log = logging.getLogger(__name__)
@@ -68,6 +70,7 @@ class MicStream:
         self._error: str | None = None
         self.dropped = 0
         self.rate_used = 0
+        self._max_block_bytes = 0
 
     @property
     def is_open(self) -> bool:
@@ -83,21 +86,16 @@ class MicStream:
         for rate in rates:
             self._factor = rate // STT_SAMPLE_RATE
             block_samples = rate * FRAME_MS // 1000
-            handle: InputHandle | None = None
+            # Set before the stream starts, since blocks can arrive immediately. A well-behaved device
+            # sends exactly one block of this size; allow generous slack.
+            self._max_block_bytes = block_samples * 2 * 4
             try:
-                handle = await asyncio.to_thread(
-                    self._backend.open_input,
-                    self._device,
-                    rate,
-                    block_samples,
-                    self._on_block,
-                    self._on_closed,
+                handle = await to_thread_complete(
+                    partial(self._open_started, rate, block_samples),
+                    dispose=lambda opened: opened.close(),  # never leave a cancelled mic running
                 )
-                await asyncio.to_thread(handle.start)
             except AudioDeviceError as exc:
                 last = exc
-                if handle is not None:
-                    await asyncio.to_thread(handle.close)
                 log.info("Microphone did not open at %d Hz: %s", rate, exc.message)
                 continue
             self._handle = handle
@@ -108,10 +106,24 @@ class MicStream:
         assert last is not None
         raise last
 
+    def _open_started(self, rate: int, block_samples: int) -> InputHandle:
+        handle = self._backend.open_input(
+            self._device, rate, block_samples, self._on_block, self._on_closed
+        )
+        try:
+            handle.start()
+        except BaseException:
+            handle.close()
+            raise
+        return handle
+
     # audio thread ---------------------------------------------------------------------------
 
     def _on_block(self, data: bytes) -> None:
         if self._closing or self._loop is None:
+            return
+        if self._max_block_bytes and len(data) > self._max_block_bytes:
+            self.dropped += 1  # malformed: not audio this stream asked for
             return
         if self._factor > 1:
             data = decimate(data, self._factor)
@@ -314,6 +326,7 @@ class Recorder:
                 ):
                     return finish(StopReason.NO_SPEECH)
                 if len(buf) >= self._max_bytes:
+                    del buf[self._max_bytes :]  # a single oversized block cannot exceed the cap
                     return finish(StopReason.MAX_DURATION)
                 if stop_task is not None and stop_task.done():
                     return finish(StopReason.MANUAL)

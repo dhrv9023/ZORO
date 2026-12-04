@@ -27,8 +27,16 @@ from pydantic import BaseModel
 from zoro.config import AppConfig
 from zoro.memory.settings_store import UserSettings
 from zoro.voice.cancel import CancelToken
-from zoro.voice.config import HINGLISH_PROMPT, STT_MODELS, stt_models_dir
+from zoro.voice.config import (
+    BYTES_PER_SAMPLE,
+    HARD_MAX_RECORD_S,
+    HINGLISH_PROMPT,
+    STT_MODELS,
+    STT_SAMPLE_RATE,
+    stt_models_dir,
+)
 from zoro.voice.exceptions import (
+    AudioTooLarge,
     Cancelled,
     EngineUnavailable,
     GpuOutOfMemory,
@@ -403,6 +411,12 @@ class FasterWhisperEngine:
         cancel: CancelToken,
         on_partial: PartialCallback | None = None,
     ) -> Transcript:
+        limit = (HARD_MAX_RECORD_S + 1) * STT_SAMPLE_RATE * BYTES_PER_SAMPLE
+        if len(pcm) > limit:
+            raise AudioTooLarge(
+                f"That recording is too long to transcribe ({len(pcm) // 1000} KB; the limit is "
+                f"{limit // 1000} KB)."
+            )
         async with self._lock:
             started = time.perf_counter()
             force_cpu = False

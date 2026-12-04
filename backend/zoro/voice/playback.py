@@ -13,6 +13,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from functools import partial
 
 from zoro.voice.audio_capture import normalise_level
 from zoro.voice.cancel import CancelToken
@@ -20,6 +21,7 @@ from zoro.voice.config import BYTES_PER_SAMPLE
 from zoro.voice.exceptions import Cancelled, VoiceError
 from zoro.voice.interfaces import AudioBackend, AudioChunk, OutputHandle
 from zoro.voice.pcm import duration_s, rms, scale
+from zoro.voice.threads import to_thread_complete
 
 log = logging.getLogger(__name__)
 
@@ -82,11 +84,16 @@ class Player:
                     cancel.check()
                     if out is None or rate != chunk.sample_rate:
                         if out is not None:
-                            await asyncio.to_thread(self._finish, out, cancel)
+                            await to_thread_complete(
+                                partial(self._finish, out, cancel), on_cancel=out.abort
+                            )
                             await asyncio.to_thread(self._close, out)
                             self._out = out = None
-                        out = await asyncio.to_thread(
-                            self._backend.open_output, self._output_device(), chunk.sample_rate
+                        out = await to_thread_complete(
+                            partial(
+                                self._backend.open_output, self._output_device(), chunk.sample_rate
+                            ),
+                            dispose=self._discard,
                         )
                         self._out = out
                         rate = chunk.sample_rate
@@ -96,10 +103,14 @@ class Player:
                         cancel.check()
                         if self._on_level is not None:
                             self._on_level(normalise_level(rms(piece)))
-                        await asyncio.to_thread(self._write, out, piece, cancel)
+                        await to_thread_complete(
+                            partial(self._write, out, piece, cancel), on_cancel=out.abort
+                        )
                         stats.audio_s += duration_s(piece, rate)
                 if out is not None:
-                    await asyncio.to_thread(self._finish, out, cancel)
+                    await to_thread_complete(
+                        partial(self._finish, out, cancel), on_cancel=out.abort
+                    )
                     cancel.check()
             except BaseException:
                 if out is not None:
@@ -133,6 +144,13 @@ class Player:
             if cancel.cancelled:
                 raise Cancelled(cancel.reason or "stopped") from None
             raise
+
+    @classmethod
+    def _discard(cls, out: OutputHandle) -> None:
+        """A stream that finished opening after playback was already stopped."""
+        with contextlib.suppress(Exception):
+            out.abort()
+        cls._close(out)
 
     @staticmethod
     def _close(out: OutputHandle) -> None:
