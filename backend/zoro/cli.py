@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import getpass
 import sys
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from zoro.config import AppConfig
-from zoro.intelligence.catalog import CATALOG, CLOUD_PROVIDER_IDS, CloudProviderId
+from zoro.intelligence.catalog import CATALOG, CLOUD_PROVIDER_IDS
 from zoro.memory.settings_store import UserSettings
 from zoro.security.keystore import InvalidKeyFormat, KeyStore, KeyStoreError
 from zoro.voice.exceptions import VoiceError
@@ -37,7 +37,7 @@ def keys_command(argv: list[str]) -> int:
     if len(argv) != 2 or argv[0] not in ("set", "delete") or argv[1] not in CLOUD_PROVIDER_IDS:
         print(USAGE, file=sys.stderr)
         return 2
-    provider = cast(CloudProviderId, argv[1])
+    provider = argv[1]
     try:
         if argv[0] == "delete":
             print("Removed." if store.delete(provider) else "No stored key.")

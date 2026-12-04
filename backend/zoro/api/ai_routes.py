@@ -14,7 +14,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from zoro.intelligence.catalog import CATALOG, PROVIDER_IDS, CloudProviderId, PrivacyInfo, ProviderId
+from zoro.intelligence.catalog import (
+    CATALOG,
+    PROVIDER_IDS,
+    CloudProviderId,
+    PrivacyInfo,
+    ProviderId,
+)
 from zoro.intelligence.errors import ProviderError
 from zoro.intelligence.orchestrator import Orchestrator
 from zoro.intelligence.pricing import resolve_billing
@@ -162,7 +168,7 @@ class TestResult(BaseModel):
 
 async def _provider_view(svc: Services, provider: ProviderId) -> ProviderView:
     info = CATALOG[provider]
-    key = None if provider == "ollama" else await svc.db.run(svc.keys.status, provider)  # type: ignore[arg-type]
+    key = None if provider == "ollama" else await svc.db.run(svc.keys.status, provider)
     available, reason = svc.providers.circuit.available(provider)
     return ProviderView(
         id=provider,

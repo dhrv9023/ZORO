@@ -152,3 +152,15 @@ def test_datetime_status_and_recent(svc: Services) -> None:
     )
     status = call("get_system_status", {})
     assert status.ok and "CPU: 12%" in status.content and "1h 1m" in status.content
+
+
+def test_tool_without_parameters_ignores_invented_arguments(svc: Services) -> None:
+    """Small local models add arguments to no-argument tools; nothing can come of them."""
+    registry = svc.tools
+
+    def call(name: str, args: dict[str, Any]) -> Any:
+        return asyncio.run(registry.execute(name, args, ctx_for(svc)))
+
+    assert call("get_datetime", {"object": "system_status"}).ok
+    # A tool that does take arguments stays strict.
+    assert not call("search_memory", {"query": "chai", "extra": 1}).ok

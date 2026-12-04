@@ -8,6 +8,7 @@ models only, so a paid model is used only when the user selects it.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Literal
 
 from zoro.intelligence.catalog import ProviderId
@@ -55,14 +56,14 @@ def choose_model(
     chat = [m for m in models if is_chat_model(m.id)]
     if not chat:
         return None
-    picker = {
+    pickers: dict[str, Callable[[list[ModelInfo], Tier], str | None]] = {
         "claude": _pick_claude,
         "gemini": _pick_gemini,
         "groq": _pick_groq,
         "openrouter": _pick_openrouter,
         "custom": lambda ms, t: ms[0].id,
-    }[provider]
-    return picker(chat, tier)
+    }
+    return pickers[provider](chat, tier)
 
 
 def _pick_claude(models: list[ModelInfo], tier: Tier) -> str | None:
@@ -75,6 +76,7 @@ def _pick_claude(models: list[ModelInfo], tier: Tier) -> str | None:
 
 def _pick_gemini(models: list[ModelInfo], tier: Tier) -> str | None:
     stable = [m for m in models if not _UNSTABLE.search(m.id)]
+    prefs: list[Callable[[str], bool]]
     if tier == "fast":
         prefs = [lambda i: "flash-lite" in i, lambda i: "flash" in i]
     else:

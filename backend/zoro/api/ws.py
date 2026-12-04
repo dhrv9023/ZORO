@@ -92,8 +92,12 @@ async def websocket_endpoint(ws: WebSocket) -> None:
     log.info("UI connected (%d client(s))", svc.bus.subscriber_count)
     try:
         while True:
-            raw = await ws.receive_text()
-            reply = handle_client_message(raw, orchestrator, voice)  # never blocks: work runs as tasks
+            frame = await ws.receive()
+            if frame["type"] == "websocket.disconnect":
+                break
+            raw = frame.get("text")  # None for a binary frame, which the protocol does not use
+            # never blocks: work runs as tasks
+            reply = handle_client_message(raw or "", orchestrator, voice)
             if reply is not None:
                 offer(queue, reply)
     except WebSocketDisconnect:

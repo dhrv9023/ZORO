@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import Any
 
 Event = dict[str, Any]
@@ -54,10 +55,8 @@ def offer(queue: asyncio.Queue[Event], event: Event) -> None:
             queue.put_nowait(event)
             return
         except asyncio.QueueFull:
-            try:
+            with contextlib.suppress(asyncio.QueueEmpty):
                 queue.get_nowait()
-            except asyncio.QueueEmpty:
-                pass
 
 
 def _drain(queue: asyncio.Queue[Event]) -> None:

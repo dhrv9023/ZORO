@@ -59,7 +59,7 @@ class SystemMetrics(BaseModel):
 
 def system_drive() -> str:
     if sys.platform == "win32":
-        return os.environ.get("SystemDrive", "C:") + "\\"
+        return os.environ.get("SYSTEMDRIVE", "C:") + "\\"
     return "/"
 
 

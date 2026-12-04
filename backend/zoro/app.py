@@ -70,7 +70,14 @@ def create_app(
             svc.db.close()
             log.info("ZORO backend stopped")
 
-    app = FastAPI(title="ZORO", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(
+        title="ZORO",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,  # nothing needs the schema over HTTP, and it would be unauthenticated
+    )
     app.state.api_token = api_token
     app.add_middleware(
         CORSMiddleware,

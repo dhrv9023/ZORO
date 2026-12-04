@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -48,7 +49,7 @@ def test_migration_accepts_statement_lists_with_triggers(tmp_path: Path) -> None
 
 def test_failed_migration_rolls_back(tmp_path: Path) -> None:
     db = Database(tmp_path / "m.db")
-    with pytest.raises(Exception):
+    with pytest.raises(sqlite3.OperationalError):
         db.migrate([("CREATE TABLE ok (x INTEGER)", "NOT VALID SQL")])
     assert db.schema_version == 0
     assert db.fetchone("SELECT name FROM sqlite_master WHERE name = 'ok'") is None

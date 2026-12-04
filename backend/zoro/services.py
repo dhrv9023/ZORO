@@ -12,9 +12,9 @@ from zoro.intelligence.registry import ProviderFactory, ProviderRegistry
 from zoro.memory.conversations import ConversationStore
 from zoro.memory.database import Database
 from zoro.memory.memories import MemoryStore
-from zoro.memory.usage import UsageLedger
 from zoro.memory.provider_settings import ProviderSettingsStore
 from zoro.memory.settings_store import SettingsStore
+from zoro.memory.usage import UsageLedger
 from zoro.security.keystore import KeyringBackend, KeyStore
 from zoro.system.health import HealthService, MetricsService
 

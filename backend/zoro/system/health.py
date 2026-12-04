@@ -13,7 +13,13 @@ from zoro.config import AppConfig
 from zoro.core.events import EventBus
 from zoro.memory.database import Database
 from zoro.memory.settings_store import SettingsStore
-from zoro.system.telemetry import GpuInfo, SystemMetrics, as_event, collect_metrics, query_nvidia_gpu
+from zoro.system.telemetry import (
+    GpuInfo,
+    SystemMetrics,
+    as_event,
+    collect_metrics,
+    query_nvidia_gpu,
+)
 
 log = logging.getLogger(__name__)
 

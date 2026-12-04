@@ -9,6 +9,9 @@ $backend = Join-Path $root 'backend'
 $desktop = Join-Path $root 'desktop'
 
 function Find-Python {
+  # A missing version makes `py` write to stderr. Under 'Stop', Windows PowerShell 5.1 turns that
+  # into a terminating error even with 2>$null, which would skip the remaining versions.
+  $ErrorActionPreference = 'Continue'
   if (Get-Command py -ErrorAction SilentlyContinue) {
     foreach ($v in '3.12', '3.11', '3.13') {
       & py "-$v" -c "import sys" 2>$null

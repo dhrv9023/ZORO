@@ -10,7 +10,9 @@ Deliberate choices:
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, cast
+
+from anthropic.types import ToolUseBlock
 
 from zoro.intelligence.base import Provider
 from zoro.intelligence.errors import (
@@ -147,8 +149,10 @@ class ClaudeProvider(Provider):
         try:
             async with self._client.messages.stream(**params) as stream:
                 async for event in stream:
-                    if event.type == "text" and event.text:
-                        yield TextDelta(event.text)
+                    # getattr: the SDK's event union does not narrow on `.type` for type checkers.
+                    text = getattr(event, "text", None) if event.type == "text" else None
+                    if text:
+                        yield TextDelta(str(text))
                 final = await stream.get_final_message()
         except ProviderError:
             raise
@@ -157,7 +161,8 @@ class ClaudeProvider(Provider):
 
         for block in final.content:
             if block.type == "tool_use":
-                yield ToolCall(id=block.id, name=block.name, arguments=dict(block.input or {}))
+                use = cast(ToolUseBlock, block)
+                yield ToolCall(id=use.id, name=use.name, arguments=dict(use.input or {}))
         u = final.usage
         yield Usage(
             input_tokens=int(u.input_tokens or 0),

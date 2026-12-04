@@ -254,6 +254,10 @@ textarea {
 /* ---------- Telemetry ---------- */
 
 .telemetry { gap: 16px; overflow-y: auto; }
+/* The panel's corner marks sit 1px outside it, which a scrolling panel counts as overflow and
+   answers with scrollbars on both sides. Keep them inside here. */
+.telemetry::before { top: 0; left: 0; }
+.telemetry::after { bottom: 0; right: 0; }
 
 .meter-head { display: flex; justify-content: space-between; align-items: baseline; }
 

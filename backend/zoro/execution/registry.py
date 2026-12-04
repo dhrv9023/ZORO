@@ -135,7 +135,9 @@ class ToolRegistry:
         if tool is None:
             return done(False, f"Unknown tool '{name[:64]}'. Available: {', '.join(self._tools)}")
         try:
-            args = tool.args.model_validate(arguments)
+            # A tool with no parameters cannot be affected by arguments, and small local models
+            # often invent one; discard them instead of failing the call over and over.
+            args = tool.args.model_validate(arguments if tool.args.model_fields else {})
         except ValidationError as exc:
             return done(False, _validation_message(exc))
         try:

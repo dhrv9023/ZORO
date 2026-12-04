@@ -62,3 +62,15 @@ def test_invalid_messages_return_errors() -> None:
         assert reply is not None and reply["type"] == "error"
     too_long = '{"type": "chat.message", "data": {"id": "x", "text": "' + "a" * 8001 + '"}}'
     assert handle_client_message(too_long, None)["type"] == "error"  # type: ignore[arg-type,index]
+
+
+def test_binary_frame_is_refused_without_dropping_the_socket(client: TestClient) -> None:
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        ws.send_bytes(b"\x00\x01")
+        assert _receive_until(ws, "error")["data"]["message"].startswith("Invalid message")
+        ws.send_text('{"type": "ping"}')
+        _receive_until(ws, "pong")
+
+
+def test_api_schema_is_not_served(client: TestClient) -> None:
+    assert client.get("/openapi.json").status_code == 404

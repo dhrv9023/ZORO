@@ -40,7 +40,9 @@ async def get_system_status(ctx: ToolContext, _: NoArgs) -> str:
     m = ctx.services.metrics.latest or await ctx.services.metrics.sample()
     lines = [
         f"CPU: {m.cpu_percent:.0f}% of {m.cpu_count} threads",
-        f"RAM: {_gb(m.memory.used)} of {_gb(m.memory.total)} used ({m.memory.percent:.0f}%)",
+        # State free memory outright: small models misread "X of Y used" as X free.
+        f"RAM free: {_gb(m.memory.available)}",
+        f"RAM used: {_gb(m.memory.used)} of {_gb(m.memory.total)} total ({m.memory.percent:.0f}%)",
         f"Disk {m.disk.path}: {_gb(m.disk.free)} free of {_gb(m.disk.total)}",
     ]
     if m.gpu is not None:

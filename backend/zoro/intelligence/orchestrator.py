@@ -24,7 +24,15 @@ from zoro.execution.registry import ToolContext
 from zoro.intelligence.budget import BudgetBlocked, BudgetGuard
 from zoro.intelligence.catalog import CATALOG
 from zoro.intelligence.context import build_messages, history_budget
-from zoro.intelligence.errors import ProviderError, ProviderTimeout
+from zoro.intelligence.errors import (
+    AuthError,
+    InvalidRequest,
+    Offline,
+    Overloaded,
+    ProviderError,
+    ProviderTimeout,
+    RateLimited,
+)
 from zoro.intelligence.language import Lang, resolve_language
 from zoro.intelligence.prompts import SYSTEM_PROMPT, build_context
 from zoro.intelligence.registry import ProviderUnavailable, ResolvedModel
@@ -54,6 +62,8 @@ GAP_TIMEOUT = 45.0
 TURN_TIMEOUT = 240.0
 DELTA_FLUSH_S = 0.05
 ERROR_RESET_S = 8.0
+# Errors that, before any output, mean the provider never accepted (so never billed) the request.
+NOT_BILLED_ERRORS = (AuthError, InvalidRequest, Offline, Overloaded, RateLimited)
 MAX_INPUT_CHARS = 8_000
 MAX_OUTPUT = {("local", "fast"): 1024, ("local", "deep"): 2048, ("cloud", "fast"): 1024, ("cloud", "deep"): 4096}
 
@@ -206,7 +216,7 @@ class Orchestrator:
             assert last_error is not None
             message = getattr(last_error, "message", None) or getattr(last_error, "reason", "Unknown error")
             code = getattr(last_error, "code", "budget")
-            await self._fail(turn, code, message)
+            await self._fail(turn, str(code), str(message))
         except asyncio.CancelledError:
             if turn is not None:
                 self._flush(turn, force=True)
@@ -265,10 +275,14 @@ class Orchestrator:
             calls: list[ToolCall] = []
             finished: Finished | None = None
             usage: Usage | None = None
+            received = False
+            # What to charge if a paid request ends before the provider reports its usage.
+            worst_case = Usage(input_estimate, max_output, estimated=True)
             try:
                 async for event in _with_timeouts(
                     adapter.stream(request), model, FIRST_CHUNK_TIMEOUT[model.location], deadline
                 ):
+                    received = True
                     if isinstance(event, TextDelta):
                         round_text += event.text
                         turn.text += event.text
@@ -280,17 +294,21 @@ class Orchestrator:
                         usage = event
                     elif isinstance(event, Finished):
                         finished = event
+            except asyncio.CancelledError:
+                if model.billing.cost_class == "paid":  # free turns keep an immediate cancel
+                    await asyncio.shield(self._charge(turn, model, usage, worst_case))
+                raise
             except ProviderError as exc:
-                if usage is not None:
-                    turn.cost_usd += await self._budget.record(model, usage, turn.conversation_id)
+                if usage is not None or received or not isinstance(exc, NOT_BILLED_ERRORS):
+                    await self._charge(turn, model, usage, worst_case)
                 if not self._started(turn):
                     raise _AttemptFailed(exc) from None
                 self._flush(turn, force=True)
                 raise ProviderErrorAfterOutput(exc.message, exc.code) from None
             self._flush(turn, force=True)
 
+            await self._charge(turn, model, usage, worst_case)
             if usage is not None:
-                turn.cost_usd += await self._budget.record(model, usage, turn.conversation_id)
                 turn.input_tokens += usage.input_tokens
                 turn.output_tokens += usage.output_tokens
 
@@ -317,6 +335,17 @@ class Orchestrator:
                 ChatMessage(role="tool", parts=await self._run_tools(turn, calls)),
             ]
             self._set_state(AssistantState.THINKING)
+
+    async def _charge(
+        self, turn: _Turn, model: ResolvedModel, usage: Usage | None, worst_case: Usage
+    ) -> None:
+        """Record one request's usage. A paid request without reported usage (stopped, timed out,
+        connection lost) is charged at its worst case: the provider may well bill for it."""
+        if usage is None:
+            if model.billing.cost_class != "paid":
+                return
+            usage = worst_case
+        turn.cost_usd += await self._budget.record(model, usage, turn.conversation_id)
 
     async def _run_tools(self, turn: _Turn, calls: list[ToolCall]) -> list[ToolResultPart]:
         svc = self._svc

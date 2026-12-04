@@ -14,7 +14,7 @@ from zoro.intelligence import orchestrator as orch_module
 from zoro.intelligence.base import Provider
 from zoro.intelligence.budget import BudgetBlocked, BudgetGuard
 from zoro.intelligence.context import build_messages
-from zoro.intelligence.errors import Offline, Overloaded
+from zoro.intelligence.errors import AuthError, Offline, Overloaded
 from zoro.intelligence.language import detect_language
 from zoro.intelligence.orchestrator import Busy, Orchestrator
 from zoro.intelligence.pricing import BillingDecision
@@ -303,3 +303,42 @@ def test_timeout_and_no_provider(env: Env, monkeypatch: pytest.MonkeyPatch) -> N
     events = run(lambda: _turn(env, "hello"))
     error = next(e["data"] for e in events if e["type"] == "chat.error")
     assert error["code"] == "no_provider" and "Ollama" in error["message"]
+
+
+# A provider bills for a request it accepted even if the reply never finishes, so an unfinished
+# paid request has to count against the monthly budget.
+
+
+def _paid_env(env: Env) -> None:
+    env.enable_cloud("cloud_preferred", "claude", allow_paid=True)
+    env.svc.settings.update(SettingsPatch(fast_order=["claude"]))
+
+
+def test_cancelled_paid_reply_counts_against_budget(env: Env) -> None:
+    _paid_env(env)
+    env.fakes["claude"].scripts = [[TextDelta("Once upon"), 5.0, Finished("end")]]
+
+    async def cancel_soon(orchestrator: Orchestrator) -> None:
+        await asyncio.sleep(0.2)
+        assert orchestrator.cancel("t1")
+
+    events = run(lambda: _turn(env, "hello", during=cancel_soon))
+    done = next(e["data"] for e in events if e["type"] == "chat.done")
+    assert done["status"] == "cancelled"
+    assert env.svc.usage.paid_spend() > 0 and done["usage"]["cost_usd"] > 0
+    assert env.svc.usage.month_summary().providers[0].estimated_requests == 1
+
+
+def test_dropped_paid_reply_counts_against_budget(env: Env) -> None:
+    _paid_env(env)
+    env.fakes["claude"].scripts = [[TextDelta("Half"), Offline("claude", "connection lost")]]
+    run(lambda: _turn(env, "hello"))
+    assert env.svc.usage.paid_spend() > 0
+
+
+def test_rejected_paid_request_is_not_charged(env: Env) -> None:
+    _paid_env(env)
+    env.fakes["claude"].scripts = [[AuthError("claude", "The API key was rejected")]]
+    env.fakes["ollama"].scripts = [reply("local answer")]
+    run(lambda: _turn(env, "hello"))
+    assert env.svc.usage.paid_spend() == 0
