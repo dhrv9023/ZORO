@@ -1,6 +1,6 @@
 # ZORO — System Architecture
 
-> Personal AI Operating Companion for Windows 11.
+> Personal AI Operating Companion for Windows 11. Phases 1–3 (shell, AI brain, voice) are written; see progress.md for what has been verified.
 > Target machine: HP Victus 15, AMD Ryzen 5, NVIDIA RTX 2050 (4 GB VRAM), 16 GB RAM.
 
 This document is the source of truth for how ZORO is put together. Sections marked
@@ -63,7 +63,7 @@ ZORO is **written** on the office machine and **built, run and tested** on the h
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| **No pretrained "Hey Zoro" wake-word model.** openWakeWord ships models like "hey jarvis", not custom phrases. | Wake word won't work out of the box | Train a custom model with openWakeWord's synthetic-data pipeline (needs Linux, Colab or WSL). Push-to-talk works in the meantime. |
+| **No pretrained "Hey Zoro" wake-word model.** openWakeWord ships models like "hey jarvis", not custom phrases. | Wake word won't work out of the box | Train a custom model with openWakeWord's synthetic-data pipeline (needs Linux, Colab or WSL). Push-to-talk works in the meantime. **Phase 3 status:** the adapter, gate, session and settings are built; no model exists, so wake-word mode reports itself unavailable. |
 | **Hinglish / Roman-Hindi transcription.** Whisper tends to emit Devanagari for Hindi audio, or to translate. It has no "Roman Hindi" output mode. | Transcripts may not match how the user types | Keep the raw transcript and the detected language. Pass both to the LLM, which understands Devanagari and Roman Hindi equally well. Test on a recorded Hinglish corpus. |
 | **Hindi TTS quality.** Piper's Hindi voices are limited, and mixed-script Hinglish sentences can be mispronounced. | Robotic Hindi speech | Route Hindi and English text segments to their own voices. Keep a premium TTS service (e.g. ElevenLabs) as an optional paid backend. |
 | **VRAM contention** (Whisper + Ollama + game or browser GPU use) | OOM errors, slow responses | Check free VRAM before loading. Fall back to CPU int8 Whisper. Use Claude when the local model can't load. |
@@ -127,7 +127,7 @@ A $5 budget therefore suits Haiku-class models.
 │  api/        REST routes, WebSocket hub, auth                                     │
 │  core/       state machine, event bus                                             │
 │  intelligence/ (P2) router, budget, orchestrator, 6 provider adapters, prompts    │
-│  voice/      (P3) audio I/O, wake word, push-to-talk, STT, TTS                    │
+│  voice/      (P3) audio I/O, VAD, STT, TTS, wake word, VoiceManager               │
 │  memory/     SQLite, settings, (P2) conversations, memories (FTS5), usage ledger  │
 │  execution/  (P2) tool registry, routine tools; (P4) Windows/app/file/browser     │
 │  personal/   (P5) calendar, gmail, weather, reminders, briefings                  │
@@ -213,13 +213,41 @@ Override the location with `ZORO_DATA_DIR`.
   - The model replies in the user's script, and nothing is translated internally.
 - **Context**: a system prompt that never changes (so it can be cached) and states honestly what ZORO can't do yet, plus a per-turn block with time, reply language, model location and up to 5 relevant memories. History is limited to about 4K tokens for the local model and 24K for cloud models.
 
-### D. Voice (`backend/zoro/voice/`), Phase 3
+### D. Voice (`backend/zoro/voice/`) **(implemented: Phase 3, not hardware-verified)**
 
-The pipeline is mic (sounddevice, 16 kHz mono) → ring buffer → openWakeWord or push-to-talk
-hotkey → VAD end-pointing → faster-whisper, which returns `{text, language, segments}` → core.
-The response then goes to a language-segmented Piper TTS → audio out. Barge-in stops playback
-when the user speaks or presses the hotkey. The frontend gets `audio.level` events for the
-reactor's listening and speaking animations.
+Voice is another input and output for the existing assistant, not a second one. Full guide, protocol and
+settings reference: [VOICE.md](VOICE.md).
+
+| Module | Responsibility |
+|---|---|
+| `state.py` | The voice state machine: `disabled`, `idle`, `wake_word_listening`, `listening`, `recording`, `transcribing`, `thinking`, `speaking`, `interrupted`, `error`. Explicit transition table; an invalid transition raises and is rejected |
+| `interfaces.py` | The engine protocols: audio backend, speech recognition, speech output, wake word. Everything else depends on these, so any engine can be replaced and tests need no hardware |
+| `audio_devices.py` | PortAudio through `sounddevice`, imported lazily. Devices are stored by name; errors are mapped to actionable ones (permission, disconnect, no device, bad rate) |
+| `audio_capture.py`, `vad.py` | A bounded 16 kHz microphone stream (drops its oldest audio rather than growing; falls back to 48 kHz) and a recorder: push-to-talk keeps everything from the first block, hands-free waits for speech with a pre-roll. Voice activity is adaptive energy, in audio time, so it is deterministic |
+| `transcription.py` | faster-whisper engine: lazy load, CPU/CUDA with load- and run-time fallback (and the reason), language forcing, partial results, cancellation. Also the model store and the consent-gated, resumable downloader |
+| `tts.py`, `speech.py`, `playback.py` | Piper engine (voices discovered from disk), reply-text cleaning and sentence chunking, language-aware voice choice, a pipeline that synthesises one sentence ahead, and a single-stream player that aborts mid-write |
+| `wakeword.py` | openWakeWord adapter, 80 ms frame aggregation, and a gate (two consecutive frames over the threshold, then a cooldown). **No model ships**; without one the engine reports `not_configured` |
+| `manager.py`, `session.py` | `VoiceManager`: owns the state machine, runs push-to-talk, continuous and wake-word sessions, follows AI turns on the event bus and speaks them, handles interruption, confirm/retry, errors and timings |
+| `fakes.py` | Deterministic stand-ins for every engine, used only by tests |
+
+**Decisions**
+
+- **Capture and playback happen in the backend**, not in the browser. The WebView never sees audio, so there is no
+  audio transport over the WebSocket to bound, and no microphone permission prompt inside the app: Windows'
+  "let desktop apps access your microphone" setting governs the backend process. The UI sends commands and
+  receives events only.
+- **One brain.** A transcript goes to `Orchestrator.start()` exactly like typed text. The manager subscribes to the
+  same event bus the UI uses, and reads `chat.delta` for its own turn to speak. Routing, budget, consent and tools
+  are untouched, and voice cannot change those settings.
+- **Cancellation is scoped.** Each activity has its own `CancelToken`. Interrupting speech aborts the speaker
+  stream and synthesis; it cancels the AI turn only if voice started it, by turn id, so a typed turn is never
+  cancelled by voice.
+- **The microphone is closed while ZORO thinks and speaks** in hands-free modes, so it cannot hear itself. Talking
+  over ZORO is an opt-in that keeps a second, listen-only stream open.
+- **Optional engines never break chat.** A missing package or model produces a `voice.error` and an `unavailable`
+  engine status with the next step; the manager catches its own task failures.
+- **Estimates are labelled.** Model sizes and memory needs are documentation figures; only on-disk size and the
+  timings the manager measures are shown as facts.
 
 ### E. Memory (`backend/zoro/memory/`)
 
@@ -234,7 +262,8 @@ reactor's listening and speaking animations.
 
 ### F. Execution (`backend/zoro/execution/`): registry in Phase 2, computer control in Phase 4
 
-- **(implemented, P2)** `registry.py`: each tool has a Pydantic argument model (extra fields forbidden), a
+- **(implemented, P2)** `registry.py`: each tool has a Pydantic argument model (extra fields forbidden;
+  arguments sent to a tool that takes none are discarded), a
   strict JSON schema (all arguments required, no extra properties), a risk level and a timeout.
   **Phase 2 accepts only `routine` tools.** Registering anything else raises an error. Errors never
   echo argument values, and the log records only the tool name, success and duration.
@@ -319,6 +348,11 @@ health covers the database, Ollama (reachable, and whether the configured model 
 | POST / DELETE | `/api/ai/cloud-consent` | Record consent (`{"accept": true}`) / revoke it and return to `local_only` |
 | GET | `/api/ai/usage` | This month's usage per provider, paid spend, budget, remaining |
 
+### 5.2b Voice REST (`/api/voice`, Bearer token)
+
+`GET /status`, `GET /devices`, `GET /voices`, `GET /models`, `POST /models/stt/download` (needs `accept: true`),
+`POST /speak-test`. Voice settings use the existing `PATCH /api/settings`. Details: [VOICE.md §8](VOICE.md#8-rest-api).
+
 ### 5.3 WebSocket (`/ws?token=…`)
 
 | Direction | `type` | Payload |
@@ -337,7 +371,12 @@ health covers the database, Ollama (reachable, and whether the configured model 
 | UI → server | `chat.message` | `{id, text, conversation_id?}` (1–8000 chars). Runs as a background task, so the socket keeps reading |
 | UI → server | `chat.cancel` | `{id?}` |
 
-`chat.*` and `state` events are never dropped. If a window falls behind on them, it is
+Voice adds `voice.*` messages in both directions on this same socket (commands from the UI; `voice.state`,
+`voice.level`, `voice.recording.*`, `voice.transcription.*`, `voice.speech.*`, `voice.wakeword.*`, `voice.error`,
+`voice.timing`, ... from the backend), and `hello` carries the current `voice` state so a reconnecting window
+shows the real one. No audio is sent over the socket. Schemas: [VOICE.md §9](VOICE.md#9-websocket-protocol).
+
+`chat.*`, `state` and `voice.state` events are never dropped. If a window falls behind on them, it is
 disconnected (close code 1013) and resyncs on reconnect, rather than silently losing text.
 
 ---
@@ -353,7 +392,11 @@ disconnected (close code 1013) and resyncs on reconnect, rather than silently lo
 | Config | pydantic-settings (`ZORO_*` env, `backend/.env`) | Validated, typed |
 | Telemetry | psutil, nvidia-smi | No admin rights required |
 | Storage | SQLite (stdlib `sqlite3`) | Zero ops. WAL for concurrent reads |
-| Tests | pytest + Starlette TestClient; Vitest + Testing Library | |
+| Voice audio | `sounddevice` (PortAudio) | One dependency for microphone and speaker on Windows; pure-bytes API, no numpy needed for capture |
+| Speech to text | `faster-whisper` | Local, multilingual, GPU or CPU; no PyTorch |
+| Speech output | `piper-tts` | Local, CPU, fast; GPL-3.0 package, per-voice licences |
+| Wake word | `openwakeword` (ONNX) | Local; needs a custom "hey zoro" model |
+| Tests | pytest + Starlette TestClient; Vitest + Testing Library | Voice tests use fake engines and need no hardware |
 
 **Changes from the brief, with reasons**
 
@@ -369,10 +412,10 @@ disconnected (close code 1013) and resyncs on reconnect, rather than silently lo
 
 ```
 ZORO/
-  ARCHITECTURE.md  README.md  progress.md  CHANGELOG.md
+  ARCHITECTURE.md  README.md  VOICE.md  progress.md  CHANGELOG.md
   backend/
     pyproject.toml
-    zoro/            api/ core/ memory/ security/ system/ (+ later: intelligence/ voice/ execution/ personal/)
+    zoro/            api/ core/ memory/ security/ system/ intelligence/ execution/ voice/ (+ later: personal/)
     tests/
   desktop/
     package.json  vite.config.ts  index.html
@@ -382,6 +425,7 @@ ZORO/
     setup.ps1        create venv, install Python + npm deps
     dev.ps1          run ZORO in development mode
     verify.ps1       toolchain check + all automated tests
+    verify-voice.ps1 voice engines, devices, tests, and optional hardware checks (Victus)
 ```
 
 Packages for later phases are created when those phases start, not as empty placeholders.

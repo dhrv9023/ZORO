@@ -1,6 +1,6 @@
 # ZORO — Progress
 
-_Last updated: 2026-12-02 (Phase 2 code complete: milestones 2.1–2.8 written, version 0.2.0. Nothing executed yet)_
+_Last updated: 2026-12-04 (Phase 3 code complete, version 0.3.0. Automated tests pass against fake engines; voice is not hardware-verified.)_
 
 ## How to read this file
 
@@ -12,7 +12,8 @@ separate states:
 - **Executed**: it has been run (on the Victus) and the result is recorded here.
 - **Passed / failed**: the outcome of that run.
 
-**Nothing in this repository has been executed yet.** No test has passed, because none has run.
+The Phase 1 and 2 sections below were written before anything had run. The Phase 3 section records
+what has been executed since, which is automated tests only unless it says otherwise.
 
 ## Phase 3 — Voice intelligence
 
@@ -31,12 +32,29 @@ Piper or openWakeWord, which only the Victus can verify.
 | 3.6 Wake word: openWakeWord adapter, detection gate, wake session, manual activation, opt-in barge-in, voice CLI | ✅ written, **no model** | ✅ `test_voice_wakeword.py`, `test_voice_cli.py` | ✅ passed (fake engine; **the real "Hey Zoro" path is NOT verified**) |
 | 3.7 Frontend: voice dock, mic button, waveform, reactor states, voice settings, shortcuts | ✅ written | ✅ 90 new Vitest tests (`voiceState`, `shortcuts`, `voice.test.tsx`) | ✅ typecheck, vitest and `vite build` passed (jsdom; **not seen in a real window**) |
 
-### Execution log (office laptop, scratch venv, fakes only)
+### Execution log (automated tests; no real audio hardware used)
 
 - **Baseline before Phase 3:** 1 Phase 2 backend test failed, all others passed (`test_settings_patch_rules`:
-  `SettingsPatch` did not reject duplicate provider orders). Fixed in 3.1. `ruff` reports 70
-  line-length errors and `mypy --strict` reports 56 errors in Phase 2 code; those are NOT fixed
-  here (not part of this phase) and `verify.ps1` will fail on them until they are.
+  `SettingsPatch` did not reject duplicate provider orders). Fixed in 3.1. `mypy --strict` then reported
+  56 errors in Phase 2 code, and `ruff` at least 70 line-length findings (only part of the code was counted).
+- **2026-12-04**, `verify.ps1 -SkipRust` plus the earlier frontend run. The machine reports an NVIDIA RTX 2050
+  (4 GB) and 15.2 GB of RAM, which matches the target laptop:
+
+| Check | Result |
+|---|---|
+| Backend `pytest` | 441 passed, 0 failed, 0 skipped (5 live tests deselected) |
+| `mypy --strict` | no issues in 75 source files |
+| `ruff check zoro tests` | **fails**: 141 line-length (E501) findings |
+| Frontend typecheck and Vitest | typecheck clean; 121 passed, 0 failed |
+| Backend live smoke test (real process) | passed: voice starts `disabled`, 401 without a token |
+| Voice engines in that smoke test | `stt=model_missing`, `tts=model_missing`, `wake=not_configured` |
+| `vite build` | passed |
+| `cargo check` | NOT RUN (`-SkipRust`) |
+| Microphone, speaker, GPU inference, speech recognition, speech output, wake word | NOT RUN |
+
+| Milestone 3.8 | State |
+|---|---|
+| Security tests (`test_voice_security.py`), audio size limits, version 0.3.0, VOICE.md, README, ARCHITECTURE, CHANGELOG, `verify-voice.ps1`, `setup.ps1 -Voice` | written; `verify-voice.ps1` and `setup.ps1 -Voice` have no recorded run; committed |
 
 ### 3.2 notes
 

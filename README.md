@@ -4,8 +4,8 @@
 the background, shows a futuristic HUD dashboard, and talks to you in English, Hindi and Hinglish.
 It understands, remembers and acts on your computer through a permissioned tool layer.
 
-> **Status: Phase 2 (AI brain) code written; not yet run on the target PC.** Phase 1 built the desktop shell, dashboard, backend, telemetry, settings and Windows startup. Phase 2 adds streaming local-first chat, optional cloud providers, memory and safe read-only tools.
-> Voice, computer control and personal data come in Phases 3–5. See [progress.md](progress.md) for what has been verified.
+> **Status: Phase 3 (voice) code complete; not yet run with real audio hardware.** Phase 1 built the desktop shell, dashboard, backend, telemetry, settings and Windows startup. Phase 2 added streaming local-first chat, optional cloud providers, memory and safe read-only tools. Phase 3 adds voice: push-to-talk, hands-free conversation, local speech recognition and speech output, and an interruptible reply. **There is no "Hey Zoro" wake-word model yet**; push-to-talk does not need one.
+> Computer control and personal data come in Phases 4–5. See [progress.md](progress.md) for what has been verified, and [VOICE.md](VOICE.md) for voice.
 
 ![ZORO icon](desktop/src-tauri/icons/128x128.png)
 
@@ -18,7 +18,7 @@ It understands, remembers and acts on your computer through a permissioned tool 
 - **AI (Phase 2):** local-first. Ollama + Qwen 2.5 3B by default (sized for an RTX 2050 with 4 GB), with
   optional Groq, Gemini, OpenRouter, Claude API or any OpenAI-compatible server. Cloud and paid use
   each need an explicit opt-in.
-- **Voice (Phase 3):** faster-whisper, openWakeWord, Piper.
+- **Voice (Phase 3):** faster-whisper (speech to text), Piper (speech output), openWakeWord (wake word, needs a model you train). All local, all optional extras. See [VOICE.md](VOICE.md).
 
 Full design, hardware budget and risk analysis: [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -40,6 +40,7 @@ Full design, hardware budget and risk analysis: [ARCHITECTURE.md](ARCHITECTURE.m
 git clone https://github.com/dhrv9023/ZORO.git
 cd ZORO
 .\scripts\setup.ps1      # creates backend\.venv, installs Python + npm dependencies
+.\scripts\setup.ps1 -Voice # ...and the optional voice packages (see VOICE.md)
 .\scripts\verify.ps1     # lint, type-check, all tests, live backend smoke test, cargo check
 ```
 
@@ -78,7 +79,7 @@ What you should see:
 
 ```powershell
 cd desktop
-npm run tauri build      # produces src-tauri\target\release\bundle\nsis\ZORO_0.2.0_x64-setup.exe
+npm run tauri build      # produces src-tauri\target\release\bundle\nsis\ZORO_0.3.0_x64-setup.exe
 ```
 
 The installed app still runs the backend from this repository's `backend\.venv`, so
@@ -121,6 +122,23 @@ month). A model with an unknown price is never called, and when a provider fails
 switches you to a paid one on its own. Every reply shows which provider and model answered, and
 whether it ran locally or in the cloud.
 
+## Voice (Phase 3)
+
+Voice is another way into the same assistant: speech is turned into text on this PC and goes through the
+same AI layer as typed chat, so memory, routing, the budget and permission rules all still apply. The reply
+is read aloud as it streams, and you can interrupt it.
+
+1. Install the packages: `.\scripts\setup.ps1 -Voice`.
+2. Download a speech model when you are ready (nothing downloads by itself): Settings → Voice → Download model,
+   or `backend\.venv\Scripts\python -m zoro voice download-stt small` (about 485 MB).
+3. Add a Piper voice (`.onnx` + `.onnx.json`) to `%LOCALAPPDATA%\ZORO\voices`. ZORO lists only voices that are really there, and says so if you have no Hindi voice.
+4. Settings → Voice → **Enable voice (microphone)**, then click the microphone or press **Ctrl+Shift+Space** (tap to start/stop, or hold to talk). **Esc** cancels or silences ZORO.
+
+The microphone is closed unless voice is on, a red indicator shows whenever it is open, audio is never saved
+or sent anywhere, and everything works in English, हिन्दी or Hinglish as far as the models allow.
+**"Hey Zoro" needs a model you train yourself**: until then, push-to-talk and continuous conversation are the
+ways in. Full guide, API, settings, privacy, troubleshooting and the Victus checklist: [VOICE.md](VOICE.md).
+
 ## Configuration
 
 Copy `backend\.env.example` to `backend\.env`. All variables are optional:
@@ -161,6 +179,7 @@ Settings → Start with Windows is unavailable in this mode.
 .\scripts\verify.ps1 -Live         # also real providers: local Ollama plus any cloud keys in the environment
 cd backend;  .\.venv\Scripts\python -m pytest
 cd desktop;  npm test
+.\scripts\verify-voice.ps1 -Tests          # voice engines, devices and tests (add -Hardware to try the mic and speaker)
 ```
 
 Live tests (`pytest -m live`) send one tiny prompt to each provider that has a key in the
@@ -179,10 +198,14 @@ environment. They use free tiers and free models only. The paid Claude test also
 - Cloud AI needs recorded consent, and paid AI needs a separate opt-in plus a budget.
 - Memories that look like passwords, keys, PINs, card numbers or ID numbers are refused.
 - AI tools are limited to reading system status and time and managing ZORO's own memory. There is
-  no shell, code execution, file writing or app control.
+  no shell, code execution, file writing or app control. Voice cannot change that: a spoken request goes
+  through the same tool checks.
+- Voice is off until you turn it on, runs locally, never writes audio to disk, never logs transcripts, and
+  needs the same token as everything else ([VOICE.md](VOICE.md#10-privacy-and-security)).
 
 ## Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): design, module responsibilities, protocols, risks
+- [VOICE.md](VOICE.md): voice install, models, API and WebSocket reference, privacy, troubleshooting, Victus checklist
 - [progress.md](progress.md): what works, what doesn't, what's next
 - [CHANGELOG.md](CHANGELOG.md)

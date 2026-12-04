@@ -2,6 +2,74 @@
 
 All notable changes to ZORO are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] — Phase 3: Voice — 2026-12-02 (code complete; **not hardware-verified**, no "Hey Zoro" model)
+
+Backend and frontend tests were run on the office laptop against fake engines only (see progress.md). Nothing
+has been run with a real microphone, speaker, GPU, faster-whisper, Piper or openWakeWord.
+
+### Added (3.1) Architecture
+- `zoro.voice` package: validated voice state machine (`disabled`, `idle`, `wake_word_listening`, `listening`,
+  `recording`, `transcribing`, `thinking`, `speaking`, `interrupted`, `error`), engine interfaces (audio,
+  speech recognition, speech output, wake word), cancellation tokens, typed errors with hints, PCM helpers
+  and deterministic fake engines for tests.
+- 26 persisted voice settings (all conservative: voice is off, local, push-to-talk).
+- `voice.*` WebSocket message schemas (every client message validated).
+
+### Added (3.2) Audio
+- PortAudio backend (lazy `sounddevice`), device selection by name, permission/disconnect error mapping.
+- Adaptive energy voice-activity detection, a bounded microphone stream (rate fallback, drops oldest audio
+  rather than growing) and a recorder with push-to-talk and wait-for-speech modes.
+
+### Added (3.3) Speech to text
+- faster-whisper engine: lazy load, CPU/CUDA with load- and run-time fallback and the reason shown, language
+  forcing, a Hinglish prompt, partial results, cancellation, low-confidence flagging, size limits.
+- Speech-model store and a resumable, consent-gated downloader. Nothing is downloaded or loaded at startup.
+
+### Added (3.4) Text to speech
+- Piper engine with on-disk voice discovery (no invented voices), speed control, markdown/URL/code cleaning,
+  a streaming sentence chunker, language-aware voice choice with an honest "no Hindi voice" notice, and
+  playback that is serialised and aborts mid-write.
+
+### Added (3.5) Voice and the AI
+- `VoiceManager`: transcripts go to the existing orchestrator, replies are spoken as they stream.
+  Push-to-talk, continuous conversation, confirm/retry, interruption (cancels only voice-started turns),
+  typed-reply reading, measured timings, error recovery, `/api/voice/*` and the voice health component.
+
+### Added (3.6) Wake word
+- openWakeWord adapter, detection gate with cooldown, wake session, false-activation handling, manual
+  activation, opt-in talk-over interruption. **No "Hey Zoro" model is included; the mode stays unavailable
+  until one is configured.**
+- `python -m zoro voice status|devices|voices|mic-test|speak-test|stt-test|download-stt|setup-wakeword`.
+
+### Added (3.7) Interface
+- Voice dock and microphone button driven by backend events, live microphone indicator, timer, waveform,
+  reactor states for voice, in-window push-to-talk shortcut (tap or hold), Esc to cancel/silence.
+- Settings → Voice: every control in the brief, device lists, consent-gated model download, engine status.
+
+### Added (3.8) Release
+- Security tests, size/limit hardening, `scripts\setup.ps1 -Voice`, `scripts\verify-voice.ps1`, VOICE.md.
+
+### Fixed
+- A paid request that is stopped, times out or loses its connection is now charged at its worst case, so the
+  monthly budget cannot be undercounted.
+- A cancelled microphone or speaker call no longer leaves the stream open, and a stream is never closed while
+  another thread is using it.
+- A binary WebSocket frame is refused instead of dropping the connection.
+- `/openapi.json` is no longer served (it needed no token).
+- Tools without parameters ignore invented arguments; free RAM is stated plainly to the model.
+- `setup.ps1` no longer stops when one Python version is missing; telemetry panel scrollbars.
+
+### Changed
+- `SettingsPatch` now rejects duplicate provider orders (found by the first test run).
+- The `voice` health component is now `not_configured` / `ok` / `degraded` instead of `not_implemented`.
+- The Phase 3 placeholder in Settings is replaced by the real voice section.
+- Version 0.3.0.
+
+### Known
+- First real run of Phase 2 code found 1 failing test (fixed) and 56 `mypy` errors (since resolved: `mypy`
+  is clean as of 2026-12-04). `ruff check` still fails with 141 line-length findings.
+- Not run: any real microphone, speaker, GPU or voice engine.
+
 ## [0.2.0] — Phase 2: AI brain — 2026-12-02 (code written; not yet executed or tested)
 
 ### Added (2.1)

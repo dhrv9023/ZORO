@@ -71,10 +71,14 @@ try {
   $status = Invoke-RestMethod 'http://127.0.0.1:8799/api/status' -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 5
   $unauth = try { Invoke-WebRequest 'http://127.0.0.1:8799/api/status' -UseBasicParsing -TimeoutSec 5; 200 } catch { $_.Exception.Response.StatusCode.value__ }
   $metrics = Invoke-RestMethod 'http://127.0.0.1:8799/api/system/metrics' -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 5
+  $voice = Invoke-RestMethod 'http://127.0.0.1:8799/api/voice/status' -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 15
+  $voiceUnauth = try { Invoke-WebRequest 'http://127.0.0.1:8799/api/voice/status' -UseBasicParsing -TimeoutSec 5; 200 } catch { $_.Exception.Response.StatusCode.value__ }
+  "voice: state=$($voice.state)  stt=$($voice.engines.stt.status)  tts=$($voice.engines.tts.status)  wake=$($voice.engines.wake.status)" | Write-Host
   $status.components | Format-Table name, status, detail -AutoSize | Out-String | Write-Host
   "CPU {0}%  RAM {1}%  GPU {2}" -f $metrics.cpu_percent, $metrics.memory.percent, $(if ($metrics.gpu) { $metrics.gpu.name } else { 'none' }) | Write-Host
-  $smokeOk = ($h.status -eq 'ok') -and ($unauth -eq 401) -and ($metrics.memory.total -gt 0)
-  $detail = "health=$($h.status) unauth=$unauth"
+  # A fresh data directory must start with voice off.
+  $smokeOk = ($h.status -eq 'ok') -and ($unauth -eq 401) -and ($voiceUnauth -eq 401) -and ($voice.state -eq 'disabled') -and ($metrics.memory.total -gt 0)
+  $detail = "health=$($h.status) unauth=$unauth voiceUnauth=$voiceUnauth voice=$($voice.state)"
 } catch {
   $detail = $_.Exception.Message
 } finally {

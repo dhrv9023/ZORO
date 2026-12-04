@@ -2,7 +2,11 @@
 .SYNOPSIS
   One-time setup: creates backend\.venv, installs Python and npm dependencies.
   Changes nothing outside the repository (no system or PATH changes).
+.PARAMETER Voice
+  Also install the optional voice packages (microphone, faster-whisper, Piper, openWakeWord).
+  No speech model or voice is downloaded by this; see VOICE.md. Note: piper-tts 1.3+ is GPL-3.0.
 #>
+param([switch]$Voice)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $backend = Join-Path $root 'backend'
@@ -38,6 +42,11 @@ if (-not (Test-Path $venvPython)) {
 & $venvPython -m pip install --upgrade pip
 & $venvPython -m pip install -e "$backend[dev]"
 if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
+if ($Voice) {
+  Write-Host '== Voice packages (optional) ==' -ForegroundColor Cyan
+  & $venvPython -m pip install -e "$backend[voice]"
+  if ($LASTEXITCODE -ne 0) { throw 'voice pip install failed (see VOICE.md > Troubleshooting)' }
+}
 
 Write-Host '== Desktop (npm) ==' -ForegroundColor Cyan
 Push-Location $desktop
@@ -48,3 +57,4 @@ try {
 
 Write-Host ''
 Write-Host 'Setup complete. Next: .\scripts\verify.ps1   then   .\scripts\dev.ps1' -ForegroundColor Green
+if (-not $Voice) { Write-Host 'Voice is optional: run .\scripts\setup.ps1 -Voice to add it (see VOICE.md).' }
