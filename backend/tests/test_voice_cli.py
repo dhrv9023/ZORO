@@ -224,7 +224,8 @@ def test_mic_test_tells_silence_quiet_and_device_failure_apart(
 ) -> None:
     code, out = mic_test(config, capsys, silence_blocks(1.0))
     assert code == 1 and "NO SIGNAL" in out and "DEVICE FAILURE" not in out
-    code, out = mic_test(config, capsys, speech_blocks(1.0, amplitude=0.005))
+    # 0.0008 peak is about 0.00057 RMS: under the medium minimum, yet not a muted microphone
+    code, out = mic_test(config, capsys, speech_blocks(1.0, amplitude=0.0008))
     assert code == 1 and "TOO QUIET" in out and "SIGNAL DETECTED" not in out
     code, out = mic_test(config, capsys, speech_blocks(0.1) + silence_blocks(1.0))
     assert code == 1 and "TOO QUIET" in out  # one click is not speech

@@ -162,7 +162,11 @@ class SoundDeviceBackend:
         index = self._resolve(sd, device, "input")
         closing = threading.Event()
 
+        problems: list[str] = []  # PortAudio's own reports, e.g. "input overflow" (lost audio)
+
         def callback(indata: Any, frames: int, time_info: Any, status: Any) -> None:
+            if status and len(problems) < 1000:
+                problems.append(str(status))
             try:
                 on_block(bytes(indata))
             except Exception:
@@ -184,7 +188,24 @@ class SoundDeviceBackend:
             )
         except sd.PortAudioError as exc:
             raise map_portaudio_error(exc, "input") from exc
-        return _SdInput(sd, stream, closing)
+        log.info(
+            "Microphone: %s, %d Hz, 1 channel, int16, %d samples per block",
+            self._device_label(sd, index),
+            sample_rate,
+            block_samples,
+        )
+        return _SdInput(sd, stream, closing, problems)
+
+    def _device_label(self, sd: Any, index: int | None) -> str:
+        """Name and host API of the device being opened, for the log."""
+        try:
+            number = int(sd.default.device[0]) if index is None else index
+            info = sd.query_devices()[number]
+            api = sd.query_hostapis()[int(info["hostapi"])]["name"]
+            chosen = "system default" if index is None else "selected"
+            return f"'{info['name']}' ({api}, {chosen})"
+        except Exception:  # only a log line: never stop the microphone opening
+            return "unknown device"
 
     def open_output(self, device: str | None, sample_rate: int) -> OutputHandle:
         sd = self._sd()
@@ -200,7 +221,10 @@ class SoundDeviceBackend:
 
 
 class _SdInput:
-    def __init__(self, sd: Any, stream: Any, closing: threading.Event) -> None:
+    def __init__(
+        self, sd: Any, stream: Any, closing: threading.Event, problems: list[str]
+    ) -> None:
+        self._problems = problems
         self._sd = sd
         self._stream = stream
         self._closing = closing
@@ -220,6 +244,13 @@ class _SdInput:
 
     def close(self) -> None:
         self.stop()
+        if self._problems:
+            log.warning(
+                "The microphone stream reported %d problem(s): %s",
+                len(self._problems),
+                ", ".join(sorted(set(self._problems))),
+            )
+            self._problems.clear()
         try:
             self._stream.close()
         except self._sd.PortAudioError:

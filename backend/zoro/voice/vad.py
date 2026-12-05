@@ -1,10 +1,14 @@
 """Voice activity detection by adaptive energy.
 
 This is deliberately simple: no extra dependency, no model, and cheap enough to run on every
-20 ms block. It decides "is somebody speaking" from loudness relative to a slowly tracked noise
-floor. It does not tell speech from other loud sounds (a slammed door counts), and a noisy room
-needs the sensitivity lowered. faster-whisper additionally applies its own Silero VAD filter when
-transcribing, which trims silence and most non-speech noise from what is sent to the model.
+20 ms block. It decides "is somebody speaking" from loudness relative to a noise floor that
+follows the quietest recent audio. It does not tell speech from other loud sounds (a slammed door
+counts), and a noisy room needs the sensitivity lowered. faster-whisper additionally applies its
+own Silero VAD filter when transcribing, which trims silence and most non-speech noise from what
+is sent to the model.
+
+The minimum thresholds are low because some laptop microphones deliver speech very quietly: on
+the target laptop, normal speech measured 0.0016-0.012 RMS over a room floor near 0.0002.
 """
 
 from __future__ import annotations
@@ -17,33 +21,54 @@ from zoro.voice.pcm import rms
 
 # (ratio over the noise floor, absolute minimum RMS) per sensitivity setting.
 SENSITIVITY: dict[str, tuple[float, float]] = {
-    "low": (4.0, 0.020),
-    "medium": (3.0, 0.012),
-    "high": (2.2, 0.007),
+    "low": (4.0, 0.002),
+    "medium": (3.0, 0.001),
+    "high": (2.2, 0.0006),
 }
+# Interrupting ZORO while it talks must not be triggered by its own voice coming from the
+# speakers, so it keeps a much higher bar than recording. Not a user setting.
+BARGE_IN = (4.0, 0.020)
 
-_FLOOR_START = 0.003
-_FLOOR_MIN = 0.0005
+_FLOOR_MIN = 0.0002
+_FLOOR_START_MAX = 0.005  # if the first audio is already loud, do not take it all as noise
 _FLOOR_MAX = 0.05
-_FLOOR_ALPHA = 0.05
+_FLOOR_FALL = 0.2  # quickly down to a quieter block: a gap between words shows the real floor
+_FLOOR_RISE = 0.003  # very slowly up (x2 in about 5 s), so quiet word endings stay speech
+# Blocks this close to zero are a stream starting up or a muted input, not the room.
+_DIGITAL_SILENCE = 0.00006
 _ONSET_MS = 60  # speech must persist this long before it counts as started (ignores clicks)
 
 
 class EnergyVad:
     def __init__(self, sensitivity: str = "medium") -> None:
         self._ratio, self._minimum = SENSITIVITY.get(sensitivity, SENSITIVITY["medium"])
-        self.floor = _FLOOR_START
+        self.floor = _FLOOR_MIN
+        self._seeded = False  # the first real block sets the floor
+
+    @classmethod
+    def for_barge_in(cls) -> EnergyVad:
+        vad = cls()
+        vad._ratio, vad._minimum = BARGE_IN
+        return vad
 
     @property
     def threshold(self) -> float:
         return max(self._minimum, self.floor * self._ratio)
 
     def is_speech(self, level: float) -> bool:
+        if level <= _DIGITAL_SILENCE:
+            return False
+        if not self._seeded:
+            self._seeded = True
+            self.floor = min(_FLOOR_START_MAX, max(_FLOOR_MIN, level))
+            return level > self.threshold
         speech = level > self.threshold
-        if not speech:
-            self.floor = min(
-                _FLOOR_MAX, max(_FLOOR_MIN, self.floor * (1 - _FLOOR_ALPHA) + level * _FLOOR_ALPHA)
-            )
+        # Tracked on every block, speech or not: otherwise steady noise above the threshold would
+        # count as speech for ever.
+        if level < self.floor:
+            self.floor = max(_FLOOR_MIN, self.floor + (level - self.floor) * _FLOOR_FALL)
+        else:
+            self.floor = min(_FLOOR_MAX, level, self.floor * (1 + _FLOOR_RISE))
         return speech
 
     def block_is_speech(self, block: bytes) -> bool:

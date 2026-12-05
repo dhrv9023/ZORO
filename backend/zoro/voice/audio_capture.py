@@ -32,7 +32,7 @@ from zoro.voice.exceptions import (
     StreamClosed,
 )
 from zoro.voice.interfaces import AudioBackend, InputHandle
-from zoro.voice.pcm import decimate, rms
+from zoro.voice.pcm import decimate, peak, rms
 from zoro.voice.threads import to_thread_complete
 from zoro.voice.vad import EnergyVad, Phase, UtteranceDetector
 
@@ -245,7 +245,22 @@ class Recorder:
         speech_blocks = 0
         seen = 0
 
+        loudest = highest = 0.0
+
         def finish(reason: StopReason) -> Recording:
+            # Numbers only, never audio: enough to tell "too quiet" from "nothing arrived".
+            log.info(
+                "Recording ended (%s): %d ms, speech %d ms, peak %.4f, loudest block %.4f, "
+                "noise floor %.5f, threshold %.5f, dropped blocks %d",
+                reason.value,
+                seen * FRAME_MS,
+                speech_blocks * FRAME_MS,
+                highest,
+                loudest,
+                vad.floor,
+                vad.threshold,
+                self._stream.dropped,
+            )
             return Recording(
                 pcm=bytes(buf),
                 reason=reason,
@@ -280,6 +295,7 @@ class Recorder:
                 seen += 1
 
                 level = rms(block)
+                loudest, highest = max(loudest, level), max(highest, peak(block))
                 if self._on_level is not None and seen % LEVEL_EVERY_BLOCKS == 0:
                     self._on_level(normalise_level(level))
                 speech = vad.is_speech(level)
@@ -317,12 +333,14 @@ class Recorder:
                         recording = False
                         buf.clear()
                         speech_blocks = 0
+                # No utterance has begun. A click or other blip counts a block or two of "speech"
+                # without starting one, and must not leave the microphone open.
                 if (
                     recording
                     and self._start_recording
-                    and speech_blocks == 0
+                    and detector.phase == Phase.WAITING
                     and self._no_speech_timeout_ms is not None
-                    and seen * FRAME_MS >= self._no_speech_timeout_ms
+                    and detector.waited_ms >= self._no_speech_timeout_ms
                 ):
                     return finish(StopReason.NO_SPEECH)
                 if len(buf) >= self._max_bytes:

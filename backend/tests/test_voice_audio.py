@@ -12,7 +12,13 @@ from typing import Any
 import pytest
 
 from zoro.voice import pcm
-from zoro.voice.audio_capture import MicStream, Recorder, StopReason, normalise_level
+from zoro.voice.audio_capture import (
+    MicStream,
+    Recorder,
+    Recording,
+    StopReason,
+    normalise_level,
+)
 from zoro.voice.audio_devices import SoundDeviceBackend, map_portaudio_error, snapshot_devices
 from zoro.voice.cancel import CancelToken
 from zoro.voice.exceptions import (
@@ -167,6 +173,18 @@ def test_unplugged_microphone_reports_closed() -> None:
     assert len(closed) == 1 and "unplugged" in (closed[0] or "")
 
 
+def test_the_opened_device_and_lost_audio_are_logged(caplog: pytest.LogCaptureFixture) -> None:
+    backend = SoundDeviceBackend(_stub_sd(DEVICES))
+    with caplog.at_level("INFO", logger="zoro.voice.audio_devices"):
+        handle = backend.open_input(None, 16000, 320, lambda b: None, lambda e: None)
+        callback = _Stream.instances[-1].kwargs["callback"]
+        callback(memoryview(bytes(640)), 320, None, "input overflow")
+        handle.close()
+        handle.close()
+    assert "'Mic Array' (MME, system default), 16000 Hz" in caplog.text
+    assert caplog.text.count("reported 1 problem(s): input overflow") == 1
+
+
 def test_unknown_device_and_no_devices() -> None:
     backend = SoundDeviceBackend(_stub_sd(DEVICES))
     with pytest.raises(DeviceNotFound) as info:
@@ -213,12 +231,103 @@ def test_vad_threshold_and_noise_floor_adaptation() -> None:
     vad = EnergyVad("medium")
     assert not vad.is_speech(0.002) and vad.is_speech(0.2)
     assert vad.is_speech(0.02)  # above the quiet-room threshold
-    for _ in range(200):  # a steadily noisy room (below the threshold) raises the floor
-        assert not vad.is_speech(0.010)
-    assert vad.floor > 0.009 and not vad.is_speech(0.02) and vad.is_speech(0.5)
-    assert EnergyVad("high").threshold < EnergyVad("low").threshold
-    hum = EnergyVad("low")  # constant noise above the threshold is NOT absorbed: use "low"
-    assert hum.is_speech(0.03) and hum.is_speech(0.03)
+    assert EnergyVad("high").threshold < EnergyVad("medium").threshold < EnergyVad("low").threshold
+
+    noisy = EnergyVad("medium")  # a room that is noisy from the start is not speech
+    assert not any(noisy.is_speech(0.004) for _ in range(500))
+    assert noisy.is_speech(0.05)
+
+
+def test_noise_that_starts_later_is_absorbed_instead_of_counting_for_ever() -> None:
+    vad = EnergyVad("medium")
+    for _ in range(100):
+        vad.is_speech(0.0002)
+    heard = [vad.is_speech(0.003) for _ in range(1500)]  # a fan starts: 30 s of it
+    assert heard[0] and not any(heard[750:])  # absorbed well before the recording limit
+
+
+def test_stream_startup_silence_does_not_set_the_noise_floor() -> None:
+    vad = EnergyVad("medium")
+    assert not any(vad.is_speech(0.00003) for _ in range(10))
+    assert not any(vad.is_speech(0.004) for _ in range(200))  # the real room, first heard now
+
+
+def test_barge_in_keeps_a_high_bar_against_zoros_own_voice() -> None:
+    vad = EnergyVad.for_barge_in()
+    assert not any(vad.is_speech(level) for level in (0.0002, 0.005, 0.012, 0.019))
+    assert vad.is_speech(0.05)
+
+
+def _quiet(seconds: float, amplitude: float) -> bytes:
+    """A tone at a level measured from the target laptop (peak amplitude; RMS is 0.707 of it)."""
+    return pcm.tone(220, seconds, 16000, amplitude=amplitude)
+
+
+def _replay(audio: bytes, *, start_recording: bool = True) -> Recording:
+    class Blocks:
+        dropped = 0
+
+        def __init__(self) -> None:
+            self.at = 0
+
+        async def next_block(self) -> bytes:
+            block = audio[self.at : self.at + 640]
+            self.at += 640
+            return block if len(block) == 640 else _quiet(0.02, 0.0003)  # the room goes on
+
+    async def scenario() -> Recording:
+        return await Recorder(
+            Blocks(),  # type: ignore[arg-type]
+            silence_ms=900,
+            max_seconds=30,
+            start_recording=start_recording,
+            no_speech_timeout_s=10.0,
+        ).record(CancelToken())
+
+    return asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("start_recording", [True, False])
+def test_quiet_speech_with_pauses_and_a_soft_ending_is_kept_whole(start_recording: bool) -> None:
+    room = _quiet(1.0, 0.0003)
+    words = _quiet(0.5, 0.005) + _quiet(0.3, 0.0003) + _quiet(0.5, 0.005)
+    ending = _quiet(0.8, 0.0023)  # about 0.0016 RMS
+    rec = _replay(room + words + ending, start_recording=start_recording)
+    assert rec.reason == StopReason.SILENCE and 1700 <= rec.speech_ms <= 1900
+
+
+def test_quiet_speech_right_from_the_first_block_is_heard_after_a_gap() -> None:
+    speech = _quiet(0.4, 0.005) + _quiet(0.2, 0.0003) + _quiet(0.8, 0.005)
+    rec = _replay(speech)
+    assert rec.reason == StopReason.SILENCE and rec.speech_ms >= 750
+
+
+@pytest.mark.parametrize("clicks", [1, 2])
+def test_a_click_does_not_keep_push_to_talk_open(clicks: int) -> None:
+    room = _quiet(1.0, 0.0003)
+    rec = _replay(room + _quiet(0.02 * clicks, 0.2) + room)
+    assert rec.reason == StopReason.NO_SPEECH
+    assert 10.0 <= rec.duration_s < 10.5 and rec.speech_ms < 250
+
+
+def test_a_short_word_is_still_an_utterance() -> None:
+    rec = _replay(_quiet(0.5, 0.0003) + _quiet(0.3, 0.005))
+    assert rec.reason == StopReason.SILENCE and rec.speech_ms >= 280
+
+
+@pytest.mark.parametrize("amplitude", [0.05, 0.9])
+def test_normal_and_loud_speech_reach_the_recognizer_unchanged(amplitude: float) -> None:
+    audio = _quiet(0.5, 0.0003) + _quiet(1.0, amplitude)
+    rec = _replay(audio)
+    assert rec.reason == StopReason.SILENCE and 980 <= rec.speech_ms <= 1020
+    assert rec.pcm.startswith(audio)  # no gain, no resampling, nothing removed
+
+
+def test_the_recording_log_has_levels_but_no_audio(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("INFO", logger="zoro.voice.audio_capture"):
+        _replay(_quiet(0.5, 0.0003) + _quiet(0.5, 0.005))
+    line = caplog.messages[-1]
+    assert "speech 500 ms" in line and "threshold" in line and len(line) < 300
 
 
 def test_utterance_detector_onset_end_and_blips() -> None:

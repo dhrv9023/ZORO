@@ -998,7 +998,7 @@ class VoiceManager:
             sensitivity_to_threshold(s.voice_wake_sensitivity), s.voice_wake_cooldown_s
         )
         aggregator = FrameAggregator(wake.frame_samples if wake is not None else 1280)
-        vad = EnergyVad("low")
+        vad = EnergyVad.for_barge_in()
         speech_ms = 0
         try:
             await self._open_mic(stream)
