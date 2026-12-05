@@ -330,6 +330,65 @@ def test_the_recording_log_has_levels_but_no_audio(caplog: pytest.LogCaptureFixt
     assert "speech 500 ms" in line and "threshold" in line and len(line) < 300
 
 
+def _gated(level: float, words: int, opening_s: float) -> tuple[bytes, int]:
+    """Words of 0.4 s with 0.2 s gaps from a microphone that gates every gap to digital silence.
+    `level` is the RMS of the words. Returns the audio and where the last word ends, in ms."""
+    word = _quiet(0.4, level * 1.414)
+    audio = pcm.silence(opening_s, 16000) + (word + pcm.silence(0.2, 16000)) * words
+    return audio, int(opening_s * 1000) + words * 600 - 200
+
+
+def _replay_gated(audio: bytes, *, start_recording: bool) -> Recording:
+    class Blocks:
+        dropped = 0
+        at = 0
+
+        async def next_block(self) -> bytes:
+            block = audio[self.at : self.at + 640]
+            self.at += 640
+            return block if len(block) == 640 else bytes(640)  # gated afterwards too
+
+    async def scenario() -> Recording:
+        return await Recorder(
+            Blocks(),  # type: ignore[arg-type]
+            silence_ms=900,
+            max_seconds=30,
+            start_recording=start_recording,
+            no_speech_timeout_s=10.0,
+        ).record(CancelToken())
+
+    return asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("start_recording", [True, False])
+@pytest.mark.parametrize("level", [0.005, 0.02, 0.05, 0.1])
+def test_gated_speech_is_all_heard_and_not_cut_short(level: float, start_recording: bool) -> None:
+    audio, last_word_ends = _gated(level, words=25, opening_s=1.0)  # 10 s of speech over 15 s
+    rec = _replay_gated(audio, start_recording=start_recording)
+    assert rec.reason == StopReason.SILENCE
+    assert rec.speech_ms >= 9_900
+    if start_recording:  # everything is kept, up to 900 ms of silence after the last word
+        assert rec.pcm.startswith(audio[: last_word_ends * 32])
+        assert last_word_ends <= rec.duration_s * 1000 <= last_word_ends + 1_000
+    else:  # kept from just before the first word
+        assert audio[32_000 : last_word_ends * 32] in rec.pcm
+
+
+@pytest.mark.parametrize("level", [0.005, 0.02, 0.05, 0.1])
+def test_gated_speech_after_only_the_stream_startup_silence(level: float) -> None:
+    audio, _ = _gated(level, words=25, opening_s=0.2)
+    rec = _replay_gated(audio, start_recording=True)
+    # A very quiet first word can be taken for the floor; the first gap corrects it.
+    assert rec.reason == StopReason.SILENCE
+    assert rec.speech_ms >= (9_500 if level < 0.01 else 9_900)
+
+
+def test_pure_digital_silence_is_never_speech() -> None:
+    for start_recording in (True, False):
+        rec = _replay_gated(b"", start_recording=start_recording)
+        assert rec.reason == StopReason.NO_SPEECH and rec.speech_ms == 0
+
+
 def test_utterance_detector_onset_end_and_blips() -> None:
     det = UtteranceDetector(silence_ms=300)
     for _ in range(2):  # 40 ms is below the 60 ms onset: a click, not speech

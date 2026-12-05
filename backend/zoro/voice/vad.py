@@ -34,8 +34,12 @@ _FLOOR_START_MAX = 0.005  # if the first audio is already loud, do not take it a
 _FLOOR_MAX = 0.05
 _FLOOR_FALL = 0.2  # quickly down to a quieter block: a gap between words shows the real floor
 _FLOOR_RISE = 0.003  # very slowly up (x2 in about 5 s), so quiet word endings stay speech
-# Blocks this close to zero are a stream starting up or a muted input, not the room.
+# Blocks this close to zero are not room sound: a stream starting up, a muted input, or a
+# microphone that gates the gaps between words down to nothing.
 _DIGITAL_SILENCE = 0.00006
+# A stream starts with about 200 ms of it. Longer than this before any sound means gating, and the
+# first sound heard (probably speech) must not then be taken for the noise floor.
+_GATED_AFTER_BLOCKS = 25
 _ONSET_MS = 60  # speech must persist this long before it counts as started (ignores clicks)
 
 
@@ -44,6 +48,7 @@ class EnergyVad:
         self._ratio, self._minimum = SENSITIVITY.get(sensitivity, SENSITIVITY["medium"])
         self.floor = _FLOOR_MIN
         self._seeded = False  # the first real block sets the floor
+        self._opening_silence = 0  # blocks of digital silence before that
 
     @classmethod
     def for_barge_in(cls) -> EnergyVad:
@@ -57,6 +62,11 @@ class EnergyVad:
 
     def is_speech(self, level: float) -> bool:
         if level <= _DIGITAL_SILENCE:
+            if self._seeded:  # a gated gap is quieter than any room: let the floor fall to it
+                self.floor = max(_FLOOR_MIN, self.floor + (level - self.floor) * _FLOOR_FALL)
+            else:
+                self._opening_silence += 1
+                self._seeded = self._opening_silence >= _GATED_AFTER_BLOCKS
             return False
         if not self._seeded:
             self._seeded = True
