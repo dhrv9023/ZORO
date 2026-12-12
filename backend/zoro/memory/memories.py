@@ -91,6 +91,11 @@ class MemoryStore:
             raise MemoryNotFound(memory_id)
         return _memory(row)
 
+    def contains(self, content: str) -> bool:
+        text = " ".join(content.split())
+        row = self._db.fetchone("SELECT 1 FROM memories WHERE lower(content) = lower(?)", (text,))
+        return row is not None
+
     def update(self, memory_id: int, content: str) -> Memory:
         text = _clean(content)
         changed = self._db.execute(

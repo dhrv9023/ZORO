@@ -432,7 +432,8 @@ Piper or openWakeWord, which only the Victus can verify.
 ## What deliberately does not work yet
 
 - **Voice:** Phase 3.
-- **Computer control:** Phase 4. Phase 2 tools are read-only or memory-only by design.
+- **Computer control:** later in Phase 4. Phase 4.1 (the Action Engine foundation) is implemented and tested with
+  fake tools only; ZORO still has no tool that operates the computer.
 - **Schedule, tasks, weather, notifications:** Phase 5.
 
 ## Phase 2 known limitations

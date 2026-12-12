@@ -12,12 +12,15 @@ from tests.conftest import MemoryKeyring
 from zoro.config import AppConfig
 from zoro.execution.builtin_tools import RememberArgs
 from zoro.execution.registry import (
+    Permission,
+    Permit,
     Tool,
     ToolArgs,
     ToolContext,
     ToolRegistrationError,
     ToolRegistry,
     ToolUserError,
+    operation_key,
     strict_schema,
 )
 from zoro.services import Services
@@ -45,6 +48,9 @@ async def refusing(ctx: ToolContext, args: EchoArgs) -> str:
     raise ToolUserError("Nothing to do")
 
 
+READ: dict[str, Any] = {"permission": Permission.READ_ONLY, "idempotent": True}
+
+
 @pytest.fixture
 def svc(config: AppConfig, keyring: MemoryKeyring) -> Services:
     return Services.create(config, keyring)
@@ -69,22 +75,32 @@ def test_registry_rejects_unsafe_definitions() -> None:
 
     registry = ToolRegistry()
     with pytest.raises(ToolRegistrationError):
-        registry.register(Tool("run_shell", "no", EchoArgs, echo, risk="dangerous"))
+        registry.register(
+            Tool("run_shell", "no", EchoArgs, echo,
+                 permission=Permission.SENSITIVE, idempotent=False)
+        )
+    with pytest.raises(TypeError):  # what a tool may do must be declared, never assumed
+        Tool("undeclared", "no", EchoArgs, echo)  # type: ignore[call-arg]
+    with pytest.raises(ToolRegistrationError):  # the user could not see what they approve
+        ToolRegistry(allow_sensitive=True).register(
+            Tool("hidden", "no", EchoArgs, echo, permission=Permission.SENSITIVE, idempotent=False,
+                 private=True)
+        )
     with pytest.raises(ToolRegistrationError):
-        registry.register(Tool("opt", "no", OptionalArgs, echo))
+        registry.register(Tool("opt", "no", OptionalArgs, echo, **READ))
     with pytest.raises(ToolRegistrationError):
-        registry.register(Tool("bad name!", "no", EchoArgs, echo))
-    registry.register(Tool("echo", "ok", EchoArgs, echo))
+        registry.register(Tool("bad name!", "no", EchoArgs, echo, **READ))
+    registry.register(Tool("echo", "ok", EchoArgs, echo, **READ))
     with pytest.raises(ToolRegistrationError):
-        registry.register(Tool("echo", "dup", EchoArgs, echo))
+        registry.register(Tool("echo", "dup", EchoArgs, echo, **READ))
 
 
 def test_execute_validation_timeouts_and_errors(svc: Services) -> None:
     registry = ToolRegistry()
-    registry.register(Tool("echo", "e", EchoArgs, echo))
-    registry.register(Tool("slow", "s", EchoArgs, slow, timeout_s=0.05))
-    registry.register(Tool("broken", "b", EchoArgs, broken))
-    registry.register(Tool("refusing", "r", EchoArgs, refusing))
+    registry.register(Tool("echo", "e", EchoArgs, echo, **READ))
+    registry.register(Tool("slow", "s", EchoArgs, slow, timeout_s=0.05, **READ))
+    registry.register(Tool("broken", "b", EchoArgs, broken, **READ))
+    registry.register(Tool("refusing", "r", EchoArgs, refusing, **READ))
     ctx = ctx_for(svc)
 
     def call(name: str, args: dict[str, Any]) -> Any:
@@ -117,9 +133,12 @@ def test_builtin_tools_are_routine_and_strict(svc: Services) -> None:
 def test_memory_tools(svc: Services) -> None:
     ctx = ctx_for(svc)
 
-    def call(name: str, args: dict[str, Any]) -> Any:
-        return asyncio.run(svc.tools.execute(name, args, ctx))
+    def call(name: str, args: dict[str, Any], allowed: bool = True) -> Any:
+        permit = Permit("test", operation_key(name, args)) if allowed else None
+        return asyncio.run(svc.tools.execute(name, args, ctx, permit))
 
+    refused = call("remember", {"content": "User likes tea", "kind": "fact"}, allowed=False)
+    assert refused.outcome == "rejected" and svc.memories.count() == 0  # only the engine may run it
     saved = call("remember", {"content": "User's favourite cricket team is CSK", "kind": "preference"})
     assert saved.ok and "#" in saved.content
     refused = call("remember", {"content": "my password is hunter22", "kind": "fact"})

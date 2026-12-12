@@ -106,6 +106,95 @@ MIGRATIONS: list[Migration] = [
         """,
         "CREATE INDEX idx_usage_month ON usage_ledger(month, provider)",
     ],
+    # v3: reserved, deliberately empty. An unreleased build already used this number on the
+    # developer's own database, so anything placed here would silently be skipped there.
+    [],
+    # v4 (Phase 4.1): actions, their approvals and an append-only history
+    [
+        """
+        CREATE TABLE actions (
+            id                  TEXT PRIMARY KEY,
+            request_id          TEXT NOT NULL,
+            call_id             TEXT,
+            conversation_id     TEXT,
+            user_request        TEXT NOT NULL DEFAULT '',
+            intent              TEXT NOT NULL,
+            intent_confidence   REAL NOT NULL,
+            intent_reason       TEXT NOT NULL,
+            description         TEXT NOT NULL,
+            tool                TEXT,
+            parameters_json     TEXT,
+            operation_key       TEXT,
+            permission          TEXT CHECK (permission IN ('read_only', 'reversible', 'sensitive')),
+            idempotent          INTEGER NOT NULL DEFAULT 0,
+            state               TEXT NOT NULL CHECK (state IN (
+                                    'created', 'planning', 'awaiting_approval', 'ready', 'running',
+                                    'verifying', 'completed', 'partially_completed', 'failed',
+                                    'cancelled', 'unknown')),
+            result              TEXT,
+            verification        TEXT NOT NULL DEFAULT 'pending' CHECK (verification IN (
+                                    'pending', 'verified', 'contradicted', 'partial',
+                                    'inconclusive', 'unavailable')),
+            verification_detail TEXT NOT NULL DEFAULT '',
+            error_code          TEXT,
+            error_message       TEXT,
+            cancel_requested_at TEXT,
+            created_at          TEXT NOT NULL,
+            updated_at          TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX idx_actions_conversation ON actions(conversation_id, created_at)",
+        "CREATE INDEX idx_actions_operation ON actions(operation_key, created_at)",
+        # One request never creates the same side-effecting operation twice.
+        """
+        CREATE UNIQUE INDEX idx_actions_once ON actions(request_id, operation_key)
+        WHERE operation_key IS NOT NULL AND permission != 'read_only'
+        """,
+        """
+        CREATE TABLE action_events (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            action_id  TEXT NOT NULL REFERENCES actions(id),
+            kind       TEXT NOT NULL CHECK (kind IN (
+                           'created', 'state', 'approval', 'execution', 'verification', 'cancel')),
+            from_state TEXT,
+            to_state   TEXT,
+            detail     TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX idx_action_events_action ON action_events(action_id, id)",
+        """
+        CREATE TRIGGER action_events_no_update BEFORE UPDATE ON action_events BEGIN
+            SELECT RAISE(ABORT, 'action history is append-only');
+        END
+        """,
+        """
+        CREATE TRIGGER action_events_no_delete BEFORE DELETE ON action_events BEGIN
+            SELECT RAISE(ABORT, 'action history is append-only');
+        END
+        """,
+        """
+        CREATE TABLE action_approvals (
+            id            TEXT PRIMARY KEY,
+            action_id     TEXT NOT NULL UNIQUE REFERENCES actions(id),
+            operation_key TEXT NOT NULL,
+            status        TEXT NOT NULL CHECK (status IN (
+                              'pending', 'approved', 'denied', 'expired', 'used')),
+            requested_at  TEXT NOT NULL,
+            expires_at    TEXT NOT NULL,
+            decided_at    TEXT,
+            used_at       TEXT
+        )
+        """,
+        # Deleting a conversation also removes what the user said from the action log.
+        """
+        CREATE TRIGGER actions_forget_conversation AFTER DELETE ON conversations BEGIN
+            UPDATE actions SET user_request = '',
+                description = COALESCE(tool, 'Requested operation'), parameters_json = NULL, result = NULL, conversation_id = NULL
+            WHERE conversation_id = old.id;
+        END
+        """,
+    ],
 ]
 
 

@@ -264,12 +264,32 @@ settings reference: [VOICE.md](VOICE.md).
 
 - **(implemented, P2)** `registry.py`: each tool has a Pydantic argument model (extra fields forbidden;
   arguments sent to a tool that takes none are discarded), a
-  strict JSON schema (all arguments required, no extra properties), a risk level and a timeout.
-  **Phase 2 accepts only `routine` tools.** Registering anything else raises an error. Errors never
+  strict JSON schema (all arguments required, no extra properties), a declared permission, whether it is
+  idempotent, a timeout and optionally a check of its effect. Sensitive tools are refused unless the
+  registry was created to accept them; ZORO's own registry is not. Errors never
   echo argument values, and the log records only the tool name, success and duration.
 - **(implemented, P2)** Tools: `get_system_status`, `get_datetime`, `remember`, `search_memory`,
   `list_recent_conversations`. None of them run shell commands, run code, write files or control apps.
-- *(P4)* Every tool will also declare a `verify()` function, and riskier levels (`sensitive` | `destructive`) will be added.
+- **(implemented, P4.1)** The Action Engine, `backend/zoro/actions/`. Every tool call passes through it:
+  - **Two signals.** `intelligence/intent.py` classifies the user's message by sentence structure, without a
+    model. A side effect needs a confident *action* there **and** a valid proposal from the model. Unclear
+    requests, and anything containing a negation next to a command, are asked about instead.
+  - **Permissions** (`permissions.py`). `read_only` runs for questions and chat, `reversible` only if the policy
+    also names the tool, `sensitive` only with the user's approval.
+  - **Approval** is bound to a hash of the tool and every argument, expires (5 minutes to answer, 60 seconds to
+    use) and is used up in the same transaction that starts the action. It is given only through
+    `POST /api/actions/{id}/approve`; a chat message or a model cannot approve.
+  - **States** (`model.py`): created → planning → (awaiting_approval) → ready → running → verifying → completed,
+    partially_completed, failed or unknown; cancelled only before running. Every change goes through
+    `ActionStore._move`, which applies the rules and writes the history entry in one transaction.
+  - **Outcome.** A side effect is *completed* only after an independent check. A timeout, crash or missing check
+    is *unknown*, is never retried, and can be looked at again with `reconcile`. Reads have nothing to verify and
+    are recorded as completed with verification `unavailable`.
+  - **Replies to action requests** are written from the stored record (`receipts.py`), not by the model.
+  - **Storage.** `actions`, `action_approvals` and the append-only `action_events`. Secrets and the arguments of
+    private tools are not stored; deleting a conversation removes its text from the action log. Schema version 3
+    is reserved and empty, because an unreleased build used that number.
+  - No tool that operates the computer exists yet.
 - The LLM can only call registered tools. There is no raw shell tool. A `run_command` tool runs
   only allow-listed command templates.
 - Planned tools: launch app, open URL, search files, read file (allow-listed roots), move/rename

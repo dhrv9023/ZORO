@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from zoro import __version__
-from zoro.api import ai_routes, routes, voice_routes, ws
+from zoro.api import action_routes, ai_routes, routes, voice_routes, ws
 from zoro.config import AppConfig
 from zoro.intelligence.orchestrator import Orchestrator
 from zoro.intelligence.registry import ProviderFactory
@@ -90,6 +90,7 @@ def create_app(
     app.include_router(routes.protected)
     app.include_router(ai_routes.router)
     app.include_router(voice_routes.router)
+    app.include_router(action_routes.router)
     app.include_router(ws.router)
     app.add_exception_handler(RequestValidationError, ai_routes.validation_error_handler)
     return app

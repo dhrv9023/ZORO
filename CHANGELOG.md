@@ -2,6 +2,21 @@
 
 All notable changes to ZORO are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] — Phase 4.1: Action Engine foundation — 2026-12-12
+
+### Added
+- Requests for an operation are told apart from questions, explanations, status queries and prohibitions, and
+  every tool call is validated, permission-checked, recorded and reported by the backend. See ARCHITECTURE.md, F.
+- `/api/actions`: the record of actions, and approve, deny, cancel and reconcile.
+- The conversation shows the recorded state of an operation.
+
+### Changed
+- Asked to do something it has no tool for, ZORO says so itself without asking a model.
+- "Did you do it?" and "cancel that" are answered from the record.
+- The model may save a memory during conversation or when asked, but no longer while answering a question.
+
+No tool that controls the computer, runs commands or changes files was added.
+
 ## [Unreleased] — English-only voice — 2026-12-12
 
 ### Changed

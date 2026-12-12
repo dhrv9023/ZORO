@@ -270,8 +270,12 @@ def test_tool_calls_go_through_the_existing_registry(env: Env) -> None:
     async def scenario() -> None:
         rig = Rig(env)
         await rig.start()
-        rig.audio.script_queue = [utterance(), utterance()]
-        rig.stt.results = [heard("what day is it"), heard("delete everything")]
+        rig.audio.script_queue = [utterance(), utterance(), utterance()]
+        rig.stt.results = [
+            heard("what day is it"),
+            heard("tell me a joke"),
+            heard("delete everything"),
+        ]
         env.fakes["ollama"].scripts = [
             [
                 ToolCall(id="c1", name="get_datetime", arguments={}),
@@ -286,10 +290,13 @@ def test_tool_calls_go_through_the_existing_registry(env: Env) -> None:
             ],
             reply("I cannot do that."),
         ]
-        for n in (1, 2):
+        for n in (1, 2, 3):
             rig.ptt()
             await rig.until_event("voice.speech.finished", count=n)
             await rig.until_rest()
+        # An operation ZORO has no tool for is refused without asking a model.
+        assert len(env.fakes["ollama"].requests) == 4
+        assert "haven't done that" in " ".join(text for text, _, _ in rig.tts.spoken[-3:])
         tools = [(e["data"]["name"], e["data"]["status"]) for e in rig.all("chat.tool")]
         assert ("get_datetime", "ok") in tools
         assert ("run_shell", "error") in tools and (

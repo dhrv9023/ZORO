@@ -121,6 +121,19 @@ export interface ChatRoute {
 }
 
 export type ToolStatus = "running" | "ok" | "error";
+/** Where an operation stands, exactly as the backend recorded it. */
+export type ActionState =
+  | "created" | "planning" | "awaiting_approval" | "ready" | "running" | "verifying"
+  | "completed" | "partially_completed" | "failed" | "cancelled" | "unknown";
+
+export interface ChatAction {
+  id: string;
+  call_id: string | null;
+  description: string;
+  state: ActionState;
+  cancel_requested: boolean;
+}
+
 export type ReplyStatus = "streaming" | "complete" | "partial" | "cancelled" | "error";
 
 export interface ChatUsage {
@@ -140,6 +153,7 @@ export type ServerEvent =
   | { type: "chat.route"; data: ChatRoute & { id: string } }
   | { type: "chat.delta"; data: { id: string; seq: number; text: string } }
   | { type: "chat.tool"; data: { id: string; call_id: string; name: string; status: ToolStatus } }
+  | { type: "action.updated"; data: ChatAction & { turn_id: string } }
   | {
       type: "chat.done";
       data: { id: string; conversation_id: string; status: "complete" | "cancelled"; message_id: number | null; usage: ChatUsage };
@@ -168,6 +182,7 @@ export interface ChatEntry {
   seq?: number;
   route?: ChatRoute;
   tools?: ChatTool[];
+  actions?: ChatAction[];
   usage?: ChatUsage;
   /** Set on messages that were spoken rather than typed. */
   source?: "voice";

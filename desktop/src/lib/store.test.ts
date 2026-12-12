@@ -42,6 +42,24 @@ describe("reducer", () => {
     expect(s.assistant).toEqual({ state: "thinking", detail: "Planning" });
   });
 
+  it("follows an action through its recorded states, even after the turn ended", () => {
+    const step = (state: string) =>
+      ({
+        type: "server",
+        event: {
+          type: "action.updated",
+          data: { turn_id: "a", id: "x1", call_id: "c1", description: "Open app: app = Chrome", state, cancel_requested: false },
+        },
+      }) as Parameters<typeof reducer>[1];
+    let s = reducer(initialState, { type: "chat.sent", entry: { id: "a", role: "user", kind: "message", text: "open Chrome", at: 1 } });
+    s = reducer(reducer(s, step("planning")), step("awaiting_approval"));
+    expect(s.messages.at(-1)?.actions).toHaveLength(1);
+    expect(s.messages.at(-1)?.actions?.[0].state).toBe("awaiting_approval");
+    s = reducer({ ...s, activeTurn: null }, step("completed"));
+    expect(s.messages.at(-1)?.actions?.map((a) => a.state)).toEqual(["completed"]);
+    expect(reducer(initialState, step("completed")).messages).toEqual([]); // no chat entry is invented
+  });
+
   it("streams a reply: route, ordered deltas, tools, done", () => {
     let s = reducer(initialState, {
       type: "chat.sent",

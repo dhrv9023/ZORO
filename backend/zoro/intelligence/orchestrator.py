@@ -6,6 +6,9 @@ Guarantees:
   tool ran, so the user never sees two half-answers and tools never run twice.
 - The budget is checked before every provider request, including each tool round.
 - Cancellation keeps whatever text arrived, saved as `cancelled`.
+- Every tool call goes through the action engine (zoro/actions). When the user asks for an
+  operation, the reply is written from the stored record of what happened; the model's own wording
+  is not shown.
 """
 
 from __future__ import annotations
@@ -19,6 +22,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from zoro.actions.engine import ActionRequest
+from zoro.actions.model import NOT_STARTED, Action, ActionState
+from zoro.actions.receipts import receipt, status_report
 from zoro.core.state import AssistantState
 from zoro.execution.registry import ToolContext
 from zoro.intelligence.budget import BudgetBlocked, BudgetGuard
@@ -33,6 +39,7 @@ from zoro.intelligence.errors import (
     ProviderTimeout,
     RateLimited,
 )
+from zoro.intelligence.intent import Intent, classify
 from zoro.intelligence.language import Lang, resolve_language
 from zoro.intelligence.prompts import SYSTEM_PROMPT, build_context
 from zoro.intelligence.registry import ProviderUnavailable, ResolvedModel
@@ -77,6 +84,7 @@ class _Turn:
     id: str
     conversation_id: str
     language: Lang
+    request: ActionRequest
     text: str = ""
     seq: int = 0
     pending: str = ""
@@ -87,6 +95,8 @@ class _Turn:
     input_tokens: int = 0
     output_tokens: int = 0
     model: ResolvedModel | None = None
+    plan: Action | None = None  # set when the user asked for an operation
+    refusal: str = ""  # why the last operation the model proposed was not accepted
 
 
 class _AttemptFailed(Exception):
@@ -159,12 +169,18 @@ class Orchestrator:
             language = resolve_language(settings.language, text)
             if not conversation_id or not await svc.db.run(svc.conversations.exists, conversation_id):
                 conversation_id = await svc.db.run(svc.conversations.create, text)
-            turn = _Turn(id=turn_id, conversation_id=conversation_id, language=language)
+            request = ActionRequest(turn_id, conversation_id, text, classify(text))
+            turn = _Turn(
+                id=turn_id, conversation_id=conversation_id, language=language, request=request
+            )
             await svc.db.run(svc.conversations.add_message, conversation_id, "user", text, language=language)
 
             tier = classify_tier(text)
             self._emit("chat.start", {"id": turn_id, "conversation_id": conversation_id,
                                       "language": language, "tier": tier})
+            if await self._answer_from_record(turn):
+                await self._finish(turn, "complete")
+                return
             plan = await plan_route(settings, tier, svc.providers)
             if not plan.candidates:
                 await self._fail(turn, "no_provider", "No AI model is available. " + plan.explain())
@@ -210,6 +226,7 @@ class Orchestrator:
                     await self._fail(turn, exc.code, exc.message)
                     return
                 svc.providers.circuit.record_success(candidate.provider)
+                await self._check_memory_claim(turn)
                 await self._finish(turn, "complete")
                 return
 
@@ -220,7 +237,7 @@ class Orchestrator:
         except asyncio.CancelledError:
             if turn is not None:
                 self._flush(turn, force=True)
-                await asyncio.shield(self._finish(turn, "cancelled"))
+                await asyncio.shield(self._finish_cancelled(turn))
             self._set_state(AssistantState.IDLE)
         except Exception:
             log.exception("Turn %s crashed", turn_id)
@@ -245,7 +262,7 @@ class Orchestrator:
         except ProviderUnavailable as exc:  # e.g. the key was removed after routing
             raise _AttemptFailed(ProviderError(model.provider, exc.reason)) from None
         max_output = MAX_OUTPUT[(model.location, tier)]
-        tools = svc.tools.specs()
+        tools = svc.actions.offered(ToolContext(svc, turn.conversation_id), turn.request.intent)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + TURN_TIMEOUT
 
@@ -285,9 +302,10 @@ class Orchestrator:
                     received = True
                     if isinstance(event, TextDelta):
                         round_text += event.text
-                        turn.text += event.text
-                        turn.pending += event.text
-                        self._flush(turn)
+                        if turn.plan is None:  # otherwise the record is the reply
+                            turn.text += event.text
+                            turn.pending += event.text
+                            self._flush(turn)
                     elif isinstance(event, ToolCall):
                         calls.append(event)
                     elif isinstance(event, Usage):
@@ -312,11 +330,23 @@ class Orchestrator:
                 turn.input_tokens += usage.input_tokens
                 turn.output_tokens += usage.output_tokens
 
-            if finished is not None and finished.stop_reason == "refusal" and not turn.text:
+            if (
+                finished is not None
+                and finished.stop_reason == "refusal"
+                and not turn.text
+                and turn.plan is None
+            ):
                 turn.text = "I can't help with that request."
                 self._emit("chat.delta", {"id": turn.id, "seq": turn.seq + 1, "text": turn.text})
                 turn.seq += 1
             if not calls or round_no == MAX_TOOL_ROUNDS:
+                if turn.plan is not None:
+                    why = turn.refusal or (
+                        "I could not match it to one of my tools. Please say exactly what to do."
+                    )
+                    failed = await svc.actions.fail(turn.plan.id, "no_operation", why)
+                    self._say(turn, receipt(failed))
+                    return
                 if not turn.text and not turn.tool_ran:
                     from zoro.intelligence.errors import EmptyResponse
 
@@ -328,11 +358,14 @@ class Orchestrator:
                 ToolCallPart(id=c.id, name=c.name, arguments=c.arguments, provider_meta=c.provider_meta)
                 for c in calls
             ]
+            results = await self._run_tools(turn, calls)
+            if turn.plan is not None and turn.text:
+                return  # the operation was dealt with and the record has been reported
             messages = [
                 *messages,
                 ChatMessage(role="assistant", parts=assistant_parts,
                             provider_meta=finished.provider_meta if finished else {}),
-                ChatMessage(role="tool", parts=await self._run_tools(turn, calls)),
+                ChatMessage(role="tool", parts=results),
             ]
             self._set_state(AssistantState.THINKING)
 
@@ -358,13 +391,96 @@ class Orchestrator:
             if call.error:
                 ok, content = False, call.error
             else:
-                result = await svc.tools.execute(call.name, call.arguments, ctx)
-                ok, content = result.ok, result.content
+                outcome = await svc.actions.submit(
+                    turn.request, call.id, call.name, call.arguments, ctx, turn.plan
+                )
+                ok, content = outcome.ok, outcome.content
+                if turn.plan is not None:
+                    if outcome.refused:
+                        turn.refusal = content
+                    elif outcome.action.has_side_effects:
+                        said = receipt(outcome.action)
+                        if outcome.repeated:
+                            said = f"That was already asked for, so I didn't run it again. {said}"
+                        self._say(turn, said)
             turn.tools.append(ToolSummary(name=call.name[:64], ok=ok))
             self._emit("chat.tool", {"id": turn.id, "call_id": call.id, "name": call.name,
                                      "status": "ok" if ok else "error"})
             results.append(ToolResultPart(call_id=call.id, name=call.name, content=content, is_error=not ok))
         return results
+
+    # --- replies written from the record ---------------------------------------------------------
+
+    def _say(self, turn: _Turn, text: str) -> None:
+        if turn.text and not turn.text.endswith("\n"):
+            text = "\n" + text
+        turn.text += text
+        turn.pending += text
+        self._flush(turn, force=True)
+
+    async def _answer_from_record(self, turn: _Turn) -> bool:
+        """Requests ZORO settles itself. A model is not asked, so it cannot claim anything."""
+        svc, request = self._svc, turn.request
+        intent = request.intent
+        if intent.intent == Intent.CANCEL_REQUEST:
+            stopped = await svc.actions.cancel_open(turn.conversation_id)
+            nothing = "There is nothing waiting or running to cancel."
+            self._say(turn, "\n".join(map(receipt, stopped)) or nothing)
+            return True
+        if intent.intent == Intent.STATUS_QUERY:
+            past = await svc.db.run(
+                svc.actions.store.recent, turn.conversation_id, requested_only=True, limit=3
+            )
+            self._say(turn, status_report(past))
+            return True
+        if intent.memory == "forget":
+            self._say(
+                turn,
+                "I can't remove memories from a chat, so nothing was removed. "
+                "You can delete them in Settings, under memory.",
+            )
+            return True
+        if not intent.wants_action:
+            return False
+        if intent.needs_clarification:
+            self._say(
+                turn,
+                "I'm not sure you want me to do something there, so I haven't done anything. "
+                "If you do, please tell me the one thing to do and what to do it to.",
+            )
+            return True
+        turn.plan = await svc.actions.plan(request)
+        ctx = ToolContext(services=svc, conversation_id=turn.conversation_id)
+        if intent.intent == Intent.MULTI_STEP_ACTION:
+            why = "I can't do several things from one request yet. Please ask for one at a time."
+            failed = await svc.actions.fail(turn.plan.id, "multi_step", why)
+        elif not svc.actions.can_act(ctx, intent):
+            why = "I don't have a tool for that yet."
+            failed = await svc.actions.fail(turn.plan.id, "no_tool", why)
+        else:
+            return False  # a model may now propose the operation
+        self._say(turn, receipt(failed))
+        return True
+
+    async def _check_memory_claim(self, turn: _Turn) -> None:
+        """Models like to say "I'll remember that" without saving anything."""
+        if turn.request.intent.memory != "save":
+            return
+        done = await self._svc.db.run(self._svc.actions.store.for_request, turn.id)
+        if not any(a.tool == "remember" and a.state == ActionState.COMPLETED for a in done):
+            self._say(turn, "Note: nothing was saved to memory.")
+
+    async def _finish_cancelled(self, turn: _Turn) -> None:
+        svc = self._svc
+        if turn.plan is not None:
+            current = await svc.db.run(svc.actions.store.get, turn.plan.id)
+            if current.state == ActionState.PLANNING:
+                await svc.actions.cancel(turn.plan.id)
+        reported = turn.plan is not None and bool(turn.text)
+        for action in await svc.db.run(svc.actions.store.for_request, turn.id):
+            if not reported and (turn.plan is not None or action.state == ActionState.UNKNOWN):
+                self._say(turn, receipt(action))
+        await self._finish(turn, "cancelled")
 
     @staticmethod
     def _started(turn: _Turn) -> bool:
@@ -400,6 +516,11 @@ class Orchestrator:
 
     async def _fail(self, turn: _Turn, code: str, message: str) -> None:
         self._flush(turn, force=True)
+        if turn.plan is not None:
+            plan = await self._svc.db.run(self._svc.actions.store.get, turn.plan.id)
+            if plan.state in NOT_STARTED and plan.tool is None:
+                why = "No AI model could handle the request."
+                await self._svc.actions.fail(plan.id, "no_model", why)
         status = "partial" if turn.text else "error"
         if turn.text or turn.tools:
             await self._save_reply(turn, status)

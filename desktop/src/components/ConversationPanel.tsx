@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { formatRelativeTime } from "../lib/format";
-import type { ChatEntry, ChatRoute, ConversationSummary } from "../lib/types";
+import type { ActionState, ChatEntry, ChatRoute, ConversationSummary } from "../lib/types";
 import { VoiceButton, VoiceDock, type VoiceControls } from "./VoiceDock";
 
 const TOOL_LABELS: Record<string, string> = {
@@ -10,6 +10,20 @@ const TOOL_LABELS: Record<string, string> = {
   remember: "Saved a memory",
   search_memory: "Searched memories",
   list_recent_conversations: "Listed recent chats",
+};
+
+const ACTION_LABELS: Record<ActionState, string> = {
+  created: "Preparing",
+  planning: "Preparing",
+  ready: "Preparing",
+  awaiting_approval: "Waiting for approval",
+  running: "Running",
+  verifying: "Checking the result",
+  completed: "Completed",
+  partially_completed: "Partly done",
+  failed: "Not done",
+  cancelled: "Cancelled",
+  unknown: "Outcome unknown",
 };
 
 const STATUS_NOTES: Partial<Record<NonNullable<ChatEntry["status"]>, string>> = {
@@ -33,6 +47,9 @@ function RouteBadges({ route }: { route: ChatRoute }) {
 
 function Entry({ entry }: { entry: ChatEntry }) {
   const streaming = entry.status === "streaming";
+  // An operation is shown with its recorded state, so its plain tool line would only repeat it.
+  const operations = new Set(entry.actions?.map((a) => a.call_id));
+  const tools = entry.tools?.filter((t) => !operations.has(t.call_id));
   return (
     <li className="message" data-role={entry.role} data-kind={entry.kind} data-status={entry.status}>
       <span className="message-who">
@@ -40,9 +57,19 @@ function Entry({ entry }: { entry: ChatEntry }) {
         {entry.source === "voice" ? <span className="badge" data-kind="voice">Voice</span> : null}
         {entry.route ? <RouteBadges route={entry.route} /> : null}
       </span>
-      {entry.tools?.length ? (
+      {entry.actions?.length ? (
+        <ul className="tool-lines" aria-label="Actions">
+          {entry.actions.map((a) => (
+            <li key={a.id} data-action={a.state}>
+              {ACTION_LABELS[a.state]}: {a.description}
+              {a.cancel_requested && (a.state === "running" || a.state === "verifying") ? " (stop requested)" : ""}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {tools?.length ? (
         <ul className="tool-lines" aria-label="Tools used">
-          {entry.tools.map((t) => (
+          {tools.map((t) => (
             <li key={t.call_id} data-status={t.status}>
               {TOOL_LABELS[t.name] ?? t.name}
               {t.status === "running" ? "…" : t.status === "error" ? " (failed)" : ""}

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 
 import type { AiApi } from "../lib/backend";
-import type { ProviderView, UserSettings } from "../lib/types";
+import type { ActionState, ChatEntry, ProviderView, UserSettings } from "../lib/types";
 import { AiSettings, ProviderCard } from "./AiSettings";
 import { defaultSettings } from "../test/fixtures";
 import { ConversationPanel } from "./ConversationPanel";
@@ -50,6 +50,26 @@ function fakeApi(): AiApi & Record<string, ReturnType<typeof vi.fn>> {
 const SETTINGS: UserSettings = defaultSettings();
 
 describe("ConversationPanel (Phase 2)", () => {
+  it("shows each recorded action state in words, without repeating the tool line", () => {
+    const entry = (state: ActionState, cancel_requested = false): ChatEntry => ({
+      id: "r-a", role: "zoro", kind: "message", text: "", at: 0, status: "streaming",
+      tools: [{ call_id: "c1", name: "open_app", status: "running" }],
+      actions: [{ id: "x", call_id: "c1", description: "Open app: app = Chrome", state, cancel_requested }],
+    });
+    const { rerender } = render(<ConversationPanel messages={[entry("planning")]} online onSend={() => true} />);
+    for (const [state, label] of [
+      ["planning", "Preparing"], ["awaiting_approval", "Waiting for approval"], ["running", "Running"],
+      ["verifying", "Checking the result"], ["completed", "Completed"], ["failed", "Not done"],
+      ["cancelled", "Cancelled"], ["unknown", "Outcome unknown"],
+    ] as const) {
+      rerender(<ConversationPanel messages={[entry(state)]} online onSend={() => true} />);
+      expect(screen.getByText(`${label}: Open app: app = Chrome`)).toBeInTheDocument();
+    }
+    expect(screen.queryByText(/^open_app/)).toBeNull();
+    rerender(<ConversationPanel messages={[entry("running", true)]} online onSend={() => true} />);
+    expect(screen.getByText(/stop requested/)).toBeInTheDocument();
+  });
+
   it("shows where a reply came from and the tools used", () => {
     render(
       <ConversationPanel

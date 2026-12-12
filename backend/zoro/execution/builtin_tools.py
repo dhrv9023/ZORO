@@ -1,4 +1,4 @@
-"""Phase 2 tools. All routine: read-only, or writing only ZORO's own memory."""
+"""Built-in tools. Read-only, except `remember`, which writes only ZORO's own memory."""
 
 from __future__ import annotations
 
@@ -7,7 +7,17 @@ from typing import Literal
 
 from pydantic import Field
 
-from zoro.execution.registry import Tool, ToolArgs, ToolContext, ToolRegistry, ToolUserError
+from zoro.execution.registry import (
+    Permission,
+    Tool,
+    ToolArgs,
+    ToolContext,
+    ToolRegistry,
+    ToolUserError,
+    Verification,
+    VerificationStatus,
+)
+from zoro.intelligence.intent import Intent
 from zoro.memory.memories import MemoryRejected
 
 
@@ -73,6 +83,13 @@ async def remember(ctx: ToolContext, args: RememberArgs) -> str:
     return f"Saved memory #{memory.id}: {memory.content}"
 
 
+async def verify_remember(ctx: ToolContext, args: RememberArgs) -> Verification:
+    svc = ctx.services
+    if await svc.db.run(svc.memories.contains, args.content):
+        return Verification(VerificationStatus.VERIFIED, "It is in ZORO's memory.")
+    return Verification(VerificationStatus.CONTRADICTED, "It is not in ZORO's memory.")
+
+
 async def search_memory(ctx: ToolContext, args: SearchArgs) -> str:
     svc = ctx.services
     found = await svc.db.run(svc.memories.search, args.query, 8)
@@ -97,9 +114,11 @@ def build_registry() -> ToolRegistry:
         "get_system_status",
         "Current CPU, RAM, disk, GPU and battery status of this PC.",
         NoArgs, get_system_status, timeout_s=8.0,
+        permission=Permission.READ_ONLY, idempotent=True,
     ))
     registry.register(Tool(
-        "get_datetime", "The current local date, time, weekday and timezone.", NoArgs, get_datetime
+        "get_datetime", "The current local date, time, weekday and timezone.", NoArgs, get_datetime,
+        permission=Permission.READ_ONLY, idempotent=True,
     ))
     registry.register(Tool(
         "remember",
@@ -107,15 +126,22 @@ def build_registry() -> ToolRegistry:
         "conversations. Only use when the user states something worth keeping or asks you to "
         "remember. Never save passwords, keys, PINs or ID numbers.",
         RememberArgs, remember,
+        permission=Permission.REVERSIBLE,
+        idempotent=True,  # the store merges exact duplicates
+        title="Save to memory", verify=verify_remember, private=True,
+        # Facts come up in conversation, but a question or a command is never a reason to save one.
+        intents=frozenset({Intent.CONVERSATION, Intent.MEMORY_REQUEST}),
     ))
     registry.register(Tool(
         "search_memory",
         "Search facts and preferences saved in earlier conversations.",
         SearchArgs, search_memory,
+        permission=Permission.READ_ONLY, idempotent=True, private=True,
     ))
     registry.register(Tool(
         "list_recent_conversations",
         "Titles and times of the user's most recent earlier conversations.",
         RecentArgs, list_recent_conversations,
+        permission=Permission.READ_ONLY, idempotent=True, private=True,
     ))
     return registry
