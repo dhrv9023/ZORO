@@ -1,7 +1,7 @@
 # ZORO
 
 **Personal AI Operating Companion for Windows 11.** ZORO is a desktop AI assistant that runs in
-the background, shows a futuristic HUD dashboard, and talks to you in English, Hindi and Hinglish.
+the background, shows a futuristic HUD dashboard, and talks to you in English.
 It understands, remembers and acts on your computer through a permissioned tool layer.
 
 > **Status: Phase 3 (voice) code complete; not yet run with real audio hardware.** Phase 1 built the desktop shell, dashboard, backend, telemetry, settings and Windows startup. Phase 2 added streaming local-first chat, optional cloud providers, memory and safe read-only tools. Phase 3 adds voice: push-to-talk, hands-free conversation, local speech recognition and speech output, and an interruptible reply. **There is no "Hey Zoro" wake-word model yet**; push-to-talk does not need one.
@@ -66,7 +66,7 @@ What you should see:
 4. The bottom bar shows component health. Core and Memory DB are OK. Ollama is OK if it's running
    and the model is pulled; otherwise it shows the `ollama pull` command. Cloud AI shows "Not configured"
    while ZORO is in local-only mode. Voice shows "Not built yet".
-5. Type a message in English, हिन्दी or Hinglish. ZORO streams a reply from the local model. Badges
+5. Type a message in English. ZORO streams a reply from the local model. Badges
    show the model and **Local**, and tool use appears as a line ("Checked system status"). **Stop**
    interrupts a reply. **History** and **New chat** manage saved conversations. If Ollama isn't
    running, ZORO says so instead of answering.
@@ -131,11 +131,11 @@ is read aloud as it streams, and you can interrupt it.
 1. Install the packages: `.\scripts\setup.ps1 -Voice`.
 2. Download a speech model when you are ready (nothing downloads by itself): Settings → Voice → Download model,
    or `backend\.venv\Scripts\python -m zoro voice download-stt small` (about 485 MB).
-3. Add a Piper voice (`.onnx` + `.onnx.json`) to `%LOCALAPPDATA%\ZORO\voices`. ZORO lists only voices that are really there, and says so if you have no Hindi voice.
+3. Add an English Piper voice (`.onnx` + `.onnx.json`; `en_US-ljspeech-medium` is the tested default) to `%LOCALAPPDATA%\ZORO\voices`. ZORO lists only voices that are really there.
 4. Settings → Voice → **Enable voice (microphone)**, then click the microphone or press **Ctrl+Shift+Space** (tap to start/stop, or hold to talk). **Esc** cancels or silences ZORO.
 
 The microphone is closed unless voice is on, a red indicator shows whenever it is open, audio is never saved
-or sent anywhere, and everything works in English, हिन्दी or Hinglish as far as the models allow.
+or sent anywhere. Voice is English only for now.
 **"Hey Zoro" needs a model you train yourself**: until then, push-to-talk and continuous conversation are the
 ways in. Full guide, API, settings, privacy, troubleshooting and the Victus checklist: [VOICE.md](VOICE.md).
 

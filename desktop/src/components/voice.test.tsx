@@ -385,36 +385,41 @@ describe("VoiceSettings", () => {
     expect(screen.getByText("CPU", { selector: "dd" })).toBeInTheDocument(); // the status list
   });
 
-  it("saves the model, device, quality and language choices", async () => {
-    const { onChange } = renderSettings();
-    await screen.findByText(/Recommended balance/);
-    fireEvent.change(screen.getByLabelText(/^Model(?! file)/), { target: { value: "base" } });
-    expect(onChange).toHaveBeenLastCalledWith({ voice_stt_model: "base" });
+  it("saves the device and quality choices", async () => {
+    const { onChange, api } = renderSettings();
+    await waitFor(() => expect(api.voiceStatus).toHaveBeenCalled());
     fireEvent.change(screen.getByLabelText(/^Run on/), { target: { value: "cpu" } });
     expect(onChange).toHaveBeenLastCalledWith({ voice_stt_device: "cpu" });
     fireEvent.change(screen.getByLabelText(/^Quality/), { target: { value: "fast" } });
     expect(onChange).toHaveBeenLastCalledWith({ voice_stt_quality: "fast" });
-    fireEvent.change(screen.getByLabelText(/^Language you speak/), { target: { value: "hinglish" } });
-    expect(onChange).toHaveBeenLastCalledWith({ voice_language: "hinglish" });
   });
 
-  it("lists installed voices honestly, including that there is no Hindi voice", async () => {
-    renderSettings();
-    expect(await screen.findByText(/Installed voice languages: en\. No Hindi voice is installed/)).toBeInTheDocument();
+  it("offers no language or speech model switching, even with a Hindi voice installed", async () => {
+    const { container } = renderSettings({ api: voiceApi({ voices: [EN_VOICE, HI_VOICE] }) });
+    expect(await screen.findByRole("option", { name: EN_VOICE.name })).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/hindi|hinglish|हिन्दी|hi_IN/i);
+    expect(screen.queryByLabelText(/language/i)).toBeNull();
+    expect(screen.queryByLabelText(/^Model(?! file)/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use recommended model" })).toBeNull();
   });
 
-  it("does not warn about Hindi when a Hindi voice is installed, and saves the chosen voice", async () => {
-    const { onChange } = renderSettings({ api: voiceApi({ voices: [EN_VOICE, HI_VOICE] }) });
-    expect(await screen.findByText(/Installed voice languages: en, hi\.$/)).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: /^Voice\s*Installed voice languages/ }), { target: { value: "hi_IN-pratham-medium" } });
-    expect(onChange).toHaveBeenCalledWith({ voice_tts_voice: "hi_IN-pratham-medium" });
-    fireEvent.change(screen.getByLabelText(/^Hinglish replies use/), { target: { value: "hindi" } });
-    expect(onChange).toHaveBeenLastCalledWith({ voice_hinglish_voice: "hindi" });
+  it("keeps a speech model saved earlier, and offers the way back to the recommended one", async () => {
+    const { onChange } = renderSettings({ settings: { voice_stt_model: "medium" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Use recommended model" }));
+    expect(onChange).toHaveBeenCalledWith({ voice_stt_model: "small" });
   });
 
-  it("shows when no voice is installed instead of listing a fake one", async () => {
-    renderSettings({ api: voiceApi({ voices: [] }) });
-    expect(await screen.findByRole("option", { name: "No voices installed" })).toBeInTheDocument();
+  it("saves the chosen English voice", async () => {
+    const { onChange } = renderSettings();
+    await screen.findByRole("option", { name: EN_VOICE.name });
+    fireEvent.change(screen.getByRole("combobox", { name: "Voice" }), { target: { value: EN_VOICE.id } });
+    expect(onChange).toHaveBeenCalledWith({ voice_tts_voice: EN_VOICE.id });
+  });
+
+  it("says when no English voice is installed instead of listing a fake or Hindi one", async () => {
+    renderSettings({ api: voiceApi({ voices: [HI_VOICE] }) });
+    expect(await screen.findByRole("option", { name: "No English voice installed" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: HI_VOICE.name })).toBeNull();
   });
 
   it("tests the voice only when voice is on", async () => {
@@ -456,8 +461,8 @@ describe("VoiceSettings", () => {
   });
 
   it("saves the listening toggles and choices", async () => {
-    const { onChange } = renderSettings();
-    await screen.findByText(/Recommended balance/);
+    const { onChange, api } = renderSettings();
+    await waitFor(() => expect(api.voiceStatus).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("switch", { name: /Send what I said automatically/ }));
     expect(onChange).toHaveBeenLastCalledWith({ voice_auto_send: false });
     fireEvent.click(screen.getByRole("switch", { name: /Let me interrupt by talking/ }));

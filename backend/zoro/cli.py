@@ -71,14 +71,15 @@ VOICE_USAGE = (
 
 
 def _voice_settings(config: AppConfig) -> UserSettings:
-    if not config.db_path.exists():
-        return UserSettings()
     from zoro.memory.database import Database
-    from zoro.memory.settings_store import SettingsStore
+    from zoro.memory.settings_store import SettingsStore, english_settings
+
+    if not config.db_path.exists():
+        return english_settings(UserSettings())
 
     db = Database(config.db_path)
     try:
-        return SettingsStore(db).get()
+        return SettingsStore(db, english_only=True).get()
     finally:
         db.close()
 

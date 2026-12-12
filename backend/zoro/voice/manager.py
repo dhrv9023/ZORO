@@ -27,7 +27,7 @@ from typing import Any, Literal
 from zoro.config import AppConfig
 from zoro.core.events import OVERFLOW_EVENT
 from zoro.intelligence.orchestrator import Busy, Orchestrator
-from zoro.memory.settings_store import SettingsPatch, UserSettings
+from zoro.memory.settings_store import InvalidSettings, SettingsPatch, UserSettings
 from zoro.services import Services
 from zoro.system.health import ComponentHealth
 from zoro.voice.audio_capture import MicStream, Recorder, Recording, StopReason
@@ -40,6 +40,7 @@ from zoro.voice.config import (
     MIN_SPEECH_MS,
     SILENT_PEAK,
     STT_MODELS,
+    voices_dir,
 )
 from zoro.voice.exceptions import (
     Cancelled,
@@ -407,6 +408,8 @@ class VoiceManager:
     def _start_pipeline(self, reply: ReplyRun) -> bool:
         s = self._settings
         tts = self._eng.tts
+        if s.voice_language == "en":
+            reply.language = "en"  # whatever script the model wrote in
         if s.voice_tts_engine != tts.name:
             self._emit_error(
                 VoiceError(
@@ -427,8 +430,9 @@ class VoiceManager:
             self._emit(
                 "voice.error",
                 code="no_voice",
-                message=status.detail,
-                hint=status.hint,
+                message=choice.notice if voices and choice.notice else status.detail,
+                hint=status.hint
+                or f"Add an English Piper voice to {voices_dir(self._svc.config)}.",
                 recoverable=True,
             )
             reply.silent = True
@@ -1410,7 +1414,11 @@ class VoiceManager:
         self._emit("voice.engine.status", **self._engine_status())
 
     async def configure(self, patch: SettingsPatch) -> UserSettings:
-        new = await self._svc.db.run(self._svc.settings.update, patch)
+        try:
+            new = await self._svc.db.run(self._svc.settings.update, patch)
+        except InvalidSettings as exc:
+            self._emit_error(VoiceError(f"That setting was not saved. {exc}"))
+            return self._settings
         await self.apply_settings(new)
         self._emit("voice.settings", settings=new.model_dump(mode="json"))
         return new

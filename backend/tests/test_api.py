@@ -41,16 +41,29 @@ def test_metrics_are_real_values(client: TestClient, auth: dict[str, str]) -> No
 
 
 def test_settings_roundtrip(client: TestClient, auth: dict[str, str]) -> None:
-    assert client.get("/api/settings", headers=auth).json()["language"] == "auto"
+    assert client.get("/api/settings", headers=auth).json()["language"] == "en"
     resp = client.patch(
-        "/api/settings", headers=auth, json={"language": "hinglish", "start_minimised": True}
+        "/api/settings", headers=auth, json={"language": "en", "start_minimised": True}
     )
     assert resp.status_code == 200
-    assert resp.json()["language"] == "hinglish"
+    assert resp.json()["language"] == "en"
     again = client.get("/api/settings", headers=auth).json()
-    assert again["language"] == "hinglish"
     assert again["start_minimised"] is True
     assert again["reduce_motion"] is False
+
+
+def test_only_english_can_be_chosen(client: TestClient, auth: dict[str, str]) -> None:
+    for body in (
+        {"language": "hinglish"},
+        {"language": "auto"},
+        {"voice_language": "hi"},
+        {"voice_hinglish_voice": "hindi", "reduce_motion": True},
+    ):
+        resp = client.patch("/api/settings", headers=auth, json=body)
+        assert resp.status_code == 422 and "only English" in resp.json()["detail"]
+    settings = client.get("/api/settings", headers=auth).json()
+    assert (settings["language"], settings["voice_language"]) == ("en", "en")
+    assert settings["reduce_motion"] is False  # a refused change saves nothing
 
 
 def test_settings_rejects_invalid_and_unknown(client: TestClient, auth: dict[str, str]) -> None:

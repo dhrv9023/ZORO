@@ -35,6 +35,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         svc = Services.create(config, keyring_backend, provider_factory)
+        svc.settings.english_only = True
         await svc.db.run(svc.keys.register_all)
         app.state.services = svc
         app.state.orchestrator = orchestrator = Orchestrator(svc)

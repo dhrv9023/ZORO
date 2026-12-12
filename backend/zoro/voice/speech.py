@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from zoro.voice.cancel import CancelToken
-from zoro.voice.config import MAX_SENTENCE_CHARS, MIN_SENTENCE_CHARS
+from zoro.voice.config import DEFAULT_ENGLISH_VOICE, MAX_SENTENCE_CHARS, MIN_SENTENCE_CHARS
 from zoro.voice.exceptions import Cancelled, VoiceError
 from zoro.voice.interfaces import AudioChunk, TtsEngine
 from zoro.voice.models import VoiceInfo
@@ -197,7 +197,8 @@ def choose_voice(
     """Pick an installed voice for a reply language ("en", "hi" or "hinglish").
 
     Only installed voices are ever returned. When a Hindi voice is wanted but none is installed,
-    an English voice is used and the notice says so, rather than pretending.
+    an English voice is used and the notice says so, rather than pretending. English is never read
+    by a voice for another language.
     """
     if not voices:
         return VoiceChoice(None, "No speech voices are installed.")
@@ -210,15 +211,16 @@ def choose_voice(
     if pick is not None and pick.language_code == wanted:
         return VoiceChoice(pick)
     if matching:
-        return VoiceChoice(matching[0])
+        default = by_id.get(DEFAULT_ENGLISH_VOICE)
+        return VoiceChoice(default if default in matching else matching[0])
+    if wanted == "en":
+        return VoiceChoice(None, "No English speech voice is installed.")
     fallback = pick or next((v for v in voices if v.language_code == "en"), voices[0])
-    if wanted == "hi":
-        return VoiceChoice(
-            fallback,
-            f"No Hindi voice is installed, so ZORO is using '{fallback.name}'. "
-            "Add a Hindi Piper voice to the voices folder to hear Hindi properly.",
-        )
-    return VoiceChoice(fallback)
+    return VoiceChoice(
+        fallback,
+        f"No Hindi voice is installed, so ZORO is using '{fallback.name}'. "
+        "Add a Hindi Piper voice to the voices folder to hear Hindi properly.",
+    )
 
 
 # --- pipeline ------------------------------------------------------------------------------------

@@ -189,7 +189,7 @@ export function ConversationPanel({
       ) : (
         <ol className="messages" ref={listRef} aria-live="polite">
           {messages.length === 0 ? (
-            <li className="empty">Ask anything in English, हिन्दी or Hinglish. Type, or turn on voice in Settings.</li>
+            <li className="empty">Ask anything in English. Type, or turn on voice in Settings.</li>
           ) : (
             messages.map((m) => <Entry key={m.id} entry={m} />)
           )}
@@ -203,7 +203,7 @@ export function ConversationPanel({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={online ? "Message ZORO — English, हिन्दी or Hinglish" : "Waiting for the backend…"}
+          placeholder={online ? "Message ZORO" : "Waiting for the backend…"}
           aria-label="Message ZORO"
           rows={2}
           maxLength={8000}

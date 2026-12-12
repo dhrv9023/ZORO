@@ -110,6 +110,7 @@ def test_stt_test_records_and_transcribes(
     ]
     assert voice_command(["stt-test", "5"], engines, config) == 0
     out = capsys.readouterr().out
+    assert engines.stt.calls[0].language == "en"  # type: ignore[attr-defined]
     assert (
         "namaste zoro" in out and "Ran on cpu" in out and "GPU not used: the CUDA libraries" in out
     )

@@ -11,6 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 from zoro.memory.database import Database
 from zoro.memory.settings_store import (
     VOICE_SETTING_KEYS,
+    InvalidSettings,
     SettingsPatch,
     SettingsStore,
     UserSettings,
@@ -175,6 +176,41 @@ def test_voice_settings_persist_and_clear(tmp_path: Path) -> None:
     cleared = store.update(SettingsPatch.model_validate({"voice_input_device": None}))
     assert cleared.voice_input_device is None  # nullable voice fields can be reset to "default"
     assert cleared.voice_silence_ms == 1200
+
+
+def test_settings_saved_before_english_only_are_kept_but_not_used(tmp_path: Path) -> None:
+    old = _store(tmp_path)
+    old.update(
+        SettingsPatch(
+            language="hinglish",
+            voice_language="hi",
+            voice_hinglish_voice="hindi",
+            voice_tts_voice="hi_IN-priyamvada-medium",
+            voice_stt_model="medium",
+            voice_input_device="USB Mic",
+            microphone_enabled=True,
+        )
+    )
+    before = old.get()
+    store = SettingsStore(old._db, english_only=True)
+    s = store.get()
+    assert (s.language, s.voice_language, s.voice_hinglish_voice) == ("en", "en", "english")
+    assert s.voice_tts_voice is None
+    assert s.voice_stt_model == "medium" and s.voice_input_device == "USB Mic"
+    assert s.microphone_enabled is True
+    changed = store.update(SettingsPatch(voice_silence_ms=1200))
+    assert changed.language == "en" and changed.voice_silence_ms == 1200
+    with pytest.raises(InvalidSettings, match="only English"):
+        store.update(SettingsPatch(voice_language="hinglish"))
+    # An earlier version, or a research build, still finds its own values in the database.
+    assert old.get() == before.model_copy(update={"voice_silence_ms": 1200})
+
+
+def test_a_chosen_english_voice_is_kept(tmp_path: Path) -> None:
+    store = SettingsStore(_store(tmp_path)._db, english_only=True)
+    assert store.update(SettingsPatch(voice_tts_voice="en_GB-alan-medium")).voice_tts_voice == (
+        "en_GB-alan-medium"
+    )
 
 
 @pytest.mark.parametrize(

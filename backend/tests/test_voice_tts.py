@@ -15,7 +15,7 @@ import pytest
 from zoro.config import AppConfig
 from zoro.voice import pcm
 from zoro.voice.cancel import CancelToken
-from zoro.voice.config import voices_dir
+from zoro.voice.config import DEFAULT_ENGLISH_VOICE, voices_dir
 from zoro.voice.exceptions import (
     Cancelled,
     DeviceNotFound,
@@ -128,6 +128,14 @@ def test_choose_voice() -> None:
     )  # a Hindi preference is not used for English
     assert choose_voice([EN, HI], None, "hinglish").voice == EN  # default: English voice
     assert choose_voice([EN, HI], None, "hinglish", "hindi").voice == HI
+
+
+def test_the_tested_english_voice_is_the_default_and_hindi_never_reads_english() -> None:
+    ljspeech = _voice(DEFAULT_ENGLISH_VOICE, "en_US", "en")
+    assert choose_voice([EN, HI, ljspeech], None, "en").voice == ljspeech
+    assert choose_voice([EN, ljspeech], EN.id, "en").voice == EN  # a choice still wins
+    only_hindi = choose_voice([HI], HI.id, "en")
+    assert only_hindi.voice is None and "No English" in (only_hindi.notice or "")
 
 
 def test_missing_hindi_voice_is_reported_not_faked() -> None:

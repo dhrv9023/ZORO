@@ -3,7 +3,7 @@ import type { UserSettings } from "../lib/types";
 /** The backend's default settings, for tests. */
 export function defaultSettings(overrides: Partial<UserSettings> = {}): UserSettings {
   return {
-    language: "auto",
+    language: "en",
     start_minimised: false,
     wake_word_on_startup: false,
     microphone_enabled: false,
@@ -22,7 +22,7 @@ export function defaultSettings(overrides: Partial<UserSettings> = {}): UserSett
     voice_input_device: null,
     voice_output_device: null,
     voice_ptt_shortcut: "Ctrl+Shift+Space",
-    voice_language: "inherit",
+    voice_language: "en",
     voice_stt_model: "small",
     voice_stt_device: "auto",
     voice_stt_compute: "auto",

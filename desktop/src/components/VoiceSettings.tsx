@@ -9,7 +9,6 @@ import type {
   SttModelStatus,
   UserSettings,
   VoiceInfo,
-  VoiceLanguage,
   VoiceMode,
 } from "../lib/types";
 import type { VoiceView } from "../lib/voiceState";
@@ -34,13 +33,8 @@ const MODES: { value: VoiceMode; label: string }[] = [
   { value: "wake_word", label: "Wake word (“Hey Zoro”)" },
 ];
 
-const LANGUAGES: { value: VoiceLanguage; label: string }[] = [
-  { value: "inherit", label: "Same as the response language" },
-  { value: "auto", label: "Detect automatically" },
-  { value: "en", label: "English" },
-  { value: "hi", label: "हिन्दी (Hindi)" },
-  { value: "hinglish", label: "Hinglish" },
-];
+// The model tested on the target PC. The others stay available through the API and the command line.
+const RECOMMENDED_MODEL: SttModelSize = "small";
 
 const STATUS_TEXT: Record<EngineStatus["status"], string> = {
   ok: "Ready",
@@ -190,7 +184,7 @@ export function VoiceSettings({ settings, api, view, onChange, actions }: Props)
   const sttInfo = engines?.stt.info ?? {};
   const runsOn = (sttInfo.loaded_device ?? sttInfo.planned_device) as string | undefined;
   const fallback = sttInfo.fallback_reason as string | null | undefined;
-  const languagesInstalled = [...new Set((voices ?? []).map((v) => v.language_code))];
+  const englishVoices = (voices ?? []).filter((v) => v.language_code === "en");
   const downloading = view.download?.status === "downloading" ? view.download : null;
   const timing = view.timing;
 
@@ -299,16 +293,17 @@ export function VoiceSettings({ settings, api, view, onChange, actions }: Props)
       </Group>
 
       <Group title="Speech recognition">
-        <Select
-          label="Model"
-          value={settings.voice_stt_model}
-          options={(["tiny", "base", "small", "medium"] as SttModelSize[]).map((size) => {
-            const m = models.find((x) => x.size === size);
-            return { value: size, label: m ? `${size}${m.downloaded ? " (downloaded)" : " (not downloaded)"}` : size };
-          })}
-          onChange={(size) => onChange({ voice_stt_model: size })}
-          hint={selectedModel?.note}
-        />
+        <p className="setting-hint">ZORO understands spoken English.</p>
+        {settings.voice_stt_model !== RECOMMENDED_MODEL ? (
+          <div className="setting-row">
+            <span className="setting-hint">
+              Using the “{settings.voice_stt_model}” speech model. “{RECOMMENDED_MODEL}” is recommended.
+            </span>
+            <button type="button" className="chip" onClick={() => onChange({ voice_stt_model: RECOMMENDED_MODEL })}>
+              Use recommended model
+            </button>
+          </div>
+        ) : null}
         {selectedModel ? (
           <div className="voice-model" data-downloaded={selectedModel.downloaded}>
             {selectedModel.downloaded ? (
@@ -396,12 +391,6 @@ export function VoiceSettings({ settings, api, view, onChange, actions }: Props)
           ]}
           onChange={(quality) => onChange({ voice_stt_quality: quality })}
         />
-        <Select
-          label="Language you speak"
-          value={settings.voice_language}
-          options={LANGUAGES}
-          onChange={(language) => onChange({ voice_language: language })}
-        />
         <StatusLine label="Speech recognition" status={engines?.stt} />
       </Group>
 
@@ -410,27 +399,10 @@ export function VoiceSettings({ settings, api, view, onChange, actions }: Props)
           label="Voice"
           value={settings.voice_tts_voice ?? ""}
           options={[
-            { value: "", label: voices && voices.length > 0 ? "Automatic" : "No voices installed" },
-            ...(voices ?? []).map((v) => ({ value: v.id, label: v.name })),
+            { value: "", label: englishVoices.length > 0 ? "Automatic" : "No English voice installed" },
+            ...englishVoices.map((v) => ({ value: v.id, label: v.name })),
           ]}
           onChange={(id) => onChange({ voice_tts_voice: id || null })}
-          hint={
-            voices && voices.length > 0
-              ? `Installed voice languages: ${languagesInstalled.join(", ")}.${
-                  languagesInstalled.includes("hi") ? "" : " No Hindi voice is installed, so Hindi replies use an English voice."
-                }`
-              : undefined
-          }
-        />
-        <Select
-          label="Hinglish replies use"
-          value={settings.voice_hinglish_voice}
-          options={[
-            { value: "english", label: "An English voice" },
-            { value: "hindi", label: "A Hindi voice" },
-          ]}
-          onChange={(v) => onChange({ voice_hinglish_voice: v })}
-          hint="Roman-script Hindi can sound odd either way; try both."
         />
         <Slider
           label="Speech speed"

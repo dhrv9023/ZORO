@@ -56,7 +56,7 @@ if ($Hardware) {
   Write-Host "`n== Speaker ==" -ForegroundColor Cyan
   & $py -m zoro voice speak-test
   Add-Result 'speaks aloud' ($LASTEXITCODE -eq 0) 'did you HEAR it? this only checks it ran'
-  Write-Host "`n== Speech recognition (say something in English, Hindi or Hinglish) ==" -ForegroundColor Cyan
+  Write-Host "`n== Speech recognition (say something in English) ==" -ForegroundColor Cyan
   & $py -m zoro voice stt-test 6
   Add-Result 'transcription' ($LASTEXITCODE -eq 0) 'needs a downloaded model: python -m zoro voice download-stt small'
 }

@@ -21,6 +21,7 @@ SILENT_PEAK = 0.0002
 MIN_SPEECH_MS = 250  # less than this of speech is treated as noise, not an utterance
 MAX_SENTENCE_CHARS = 300
 MIN_SENTENCE_CHARS = 12
+DEFAULT_ENGLISH_VOICE = "en_US-ljspeech-medium"  # used when installed and no voice was chosen
 
 
 @dataclass(frozen=True)

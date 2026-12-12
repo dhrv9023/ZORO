@@ -45,7 +45,7 @@ def test_hello_ping_and_chat(client: TestClient) -> None:
         # No Ollama in tests (it points at a closed port): the real path must report it honestly.
         ws.send_json({"type": "chat.message", "data": {"id": "m1", "text": "Zoro, kya haal hai?"}})
         start = _receive_until(ws, "chat.start")
-        assert start["data"]["id"] == "m1" and start["data"]["language"] == "hinglish"
+        assert start["data"]["id"] == "m1" and start["data"]["language"] == "en"  # English only
         error = _receive_until(ws, "chat.error", limit=200)
         assert error["data"]["id"] == "m1" and error["data"]["code"] == "offline"
 

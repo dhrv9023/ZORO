@@ -797,6 +797,80 @@ def test_typed_replies_are_read_aloud_only_when_asked(env: Env) -> None:
     run(scenario)
 
 
+def _hindi_voice() -> VoiceInfo:
+    return VoiceInfo(
+        id="hi_IN-fake-medium",
+        name="Fake Hindi",
+        language="hi_IN",
+        language_code="hi",
+        sample_rate=22050,
+        engine="fake-tts",
+    )
+
+
+def test_english_only_from_microphone_to_speaker(env: Env) -> None:
+    async def scenario() -> None:
+        env.svc.settings.update(  # saved by an earlier version
+            SettingsPatch(
+                language="hinglish", voice_language="hi", voice_tts_voice="hi_IN-fake-medium"
+            )
+        )
+        env.svc.settings.english_only = True  # as create_app does
+        rig = Rig(env)
+        rig.tts.installed.insert(0, _hindi_voice())
+        await rig.start()
+        rig.audio.script = utterance()
+        rig.stt.results = [heard("kya haal hai", language="en")]
+        env.fakes["ollama"].scripts = [reply("नमस्ते, all is well.")]  # a model ignoring the language
+        rig.ptt()
+        await rig.until_event("voice.speech.finished")
+        request = rig.stt.calls[0]
+        assert (request.language, request.prompt, request.model) == ("en", None, "small")
+        assert rig.all("chat.start")[0]["data"]["language"] == "en"
+        assert "Reply language: English" in env.fakes["ollama"].requests[0].context
+        assert {voice for _, voice, _ in rig.tts.spoken} == {"en_US-fake-medium"}
+        await rig.until_rest()
+        assert rig.voice.speak_test("Hello.", "hi")
+        await rig.until_rest()
+        assert rig.tts.spoken[-1][1] == "en_US-fake-medium"
+        await rig.stop()
+
+    run(scenario)
+
+
+def test_english_only_with_just_a_hindi_voice_stays_silent_and_says_why(env: Env) -> None:
+    async def scenario() -> None:
+        env.svc.settings.english_only = True
+        rig = Rig(env)
+        rig.tts.installed[:] = [_hindi_voice()]
+        await rig.start()
+        rig.audio.script = utterance()
+        rig.stt.results = [heard("what time is it")]
+        env.fakes["ollama"].scripts = [reply("It is noon.")]
+        rig.ptt()
+        error = await rig.until_event("voice.error")
+        assert error["code"] == "no_voice" and "No English" in error["message"] and error["hint"]
+        await rig.until_rest()
+        assert rig.tts.spoken == [] and rig.all("chat.done")[0]["data"]["status"] == "complete"
+        await rig.stop()
+
+    run(scenario)
+
+
+def test_a_refused_voice_setting_is_explained(env: Env) -> None:
+    async def scenario() -> None:
+        env.svc.settings.english_only = True
+        rig = Rig(env)
+        await rig.start()
+        kept = await rig.voice.configure(SettingsPatch(voice_language="hinglish"))
+        error = await rig.until_event("voice.error")
+        assert "only English" in error["message"] and kept.voice_language == "en"
+        assert rig.voice.machine.state == S.IDLE
+        await rig.stop()
+
+    run(scenario)
+
+
 def test_hindi_voice_is_used_only_when_installed(env: Env) -> None:
     async def scenario() -> None:
         rig = Rig(env)

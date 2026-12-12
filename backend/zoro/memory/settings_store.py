@@ -206,9 +206,32 @@ class InvalidSettings(ValueError):
     pass
 
 
+# The production app speaks English only. Hindi and Hinglish support stays in the code for research.
+_ENGLISH_VALUES: dict[str, tuple[str, ...]] = {
+    "language": ("en",),
+    "voice_language": ("en", "inherit"),
+    "voice_hinglish_voice": ("english",),
+}
+
+
+def english_settings(settings: UserSettings) -> UserSettings:
+    """The settings as the English-only app uses them, whatever was saved by an earlier version."""
+    voice = settings.voice_tts_voice
+    return settings.model_copy(
+        update={
+            "language": "en",
+            "voice_language": "en",
+            "voice_hinglish_voice": "english",
+            "voice_tts_voice": None if voice is not None and voice.startswith("hi_") else voice,
+        }
+    )
+
+
 class SettingsStore:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, english_only: bool = False) -> None:
         self._db = db
+        # Applied when reading: values saved by an earlier version stay in the database unchanged.
+        self.english_only = english_only
 
     def get(self) -> UserSettings:
         stored: dict[str, Any] = {}
@@ -225,7 +248,7 @@ class SettingsStore:
                 settings = UserSettings.model_validate({**settings.model_dump(), key: value})
             except ValidationError:
                 log.warning("Ignoring invalid stored value for setting %r", key)
-        return settings
+        return english_settings(settings) if self.english_only else settings
 
     def update(self, patch: SettingsPatch) -> UserSettings:
         return self._write(patch.changes())
@@ -236,6 +259,10 @@ class SettingsStore:
         return self._write({key: value})
 
     def _write(self, changes: dict[str, Any]) -> UserSettings:
+        if self.english_only:
+            for key, allowed in _ENGLISH_VALUES.items():
+                if key in changes and changes[key] not in allowed:
+                    raise InvalidSettings(f"{key}: only English is available in this version")
         try:
             merged = UserSettings.model_validate({**self.get().model_dump(), **changes})
         except ValidationError as exc:
@@ -250,4 +277,4 @@ class SettingsStore:
                 )
         if changes:
             log.info("Settings updated: %s", ", ".join(sorted(changes)))
-        return merged
+        return english_settings(merged) if self.english_only else merged

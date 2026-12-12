@@ -11,7 +11,7 @@ and tool permissions), and the reply is read aloud as it streams. There is no se
 > ([section 6](#6-wake-word-hey-zoro)). Push-to-talk and continuous conversation do not need it.
 
 Contents: [1 Install](#1-install) · [2 Speech recognition](#2-speech-recognition-models) ·
-[3 Voices](#3-voices-speech-output) · [4 Using voice](#4-using-voice) · [5 Languages](#5-english-hindi-and-hinglish) ·
+[3 Voices](#3-voices-speech-output) · [4 Using voice](#4-using-voice) · [5 Language](#5-language-english-only) ·
 [6 Wake word](#6-wake-word-hey-zoro) · [7 Settings](#7-settings-reference) · [8 REST API](#8-rest-api) ·
 [9 WebSocket protocol](#9-websocket-protocol) · [10 Privacy and security](#10-privacy-and-security) ·
 [11 Performance](#11-performance) · [12 Verify on the Victus](#12-verify-on-the-victus) ·
@@ -133,8 +133,8 @@ language each declares, and never offers one that is not there.
 2. Put both in `%LOCALAPPDATA%\ZORO\voices\`, then press **Refresh devices** (or reopen Settings).
 3. Pick it in **Settings → Voice → Speech output**, press **Test voice**.
 
-If you have no Hindi voice, Hindi replies are spoken with an English voice and ZORO tells you so. Whether a
-Hindi voice exists in the collection, and how good it is, is for you to check. Nothing here assumes one.
+`en_US-ljspeech-medium` is used when it is installed and you have not picked another English voice. Voices for
+other languages are not listed and never chosen. With no English voice, ZORO says so and stays silent.
 Speed (0.5–2×) and volume are settings; both apply to the next sentence.
 
 ## 4. Using voice
@@ -168,17 +168,19 @@ recording, partial text while transcribing, and **Stop** / **Stop speaking** / *
 - If voice breaks (no microphone, a model missing, an engine failing), you get a message with what to do, and
   text chat keeps working.
 
-## 5. English, Hindi and Hinglish
+## 5. Language: English only
 
-- **Hearing you.** Whisper detects the language per recording, or you can force one (Settings → Speech
-  recognition → *Language you speak*; the default follows your response language). *Hinglish* decodes as
-  Hindi with a Roman-script prompt to bias the output towards Latin letters. **That bias is untested**; Hindi
-  speech may still come back in Devanagari. ZORO keeps the transcript exactly as heard and never translates it.
-- **Answering.** The existing AI layer decides the reply language from your text (Devanagari → Hindi, Roman
-  Hindi → Hinglish) and your language setting; voice does not change that.
-- **Speaking.** English uses an English voice; Hindi uses a Hindi voice if one is installed; Hinglish uses the
-  voice chosen under *Hinglish replies use* (English by default). Roman-script Hindi can sound odd with either
-  kind of voice; try both.
+The production app understands and answers in English. There is no language setting.
+
+- **Hearing you.** Whisper always decodes as English. Speech in another language comes out as wrong English
+  text, not as that language.
+- **Answering.** The AI layer is asked to reply in English, for typed messages too.
+- **Speaking.** Always an English voice.
+- **Settings saved by earlier versions** stay in the database but are not used. The API refuses any other
+  language with 422.
+
+Hindi and Hinglish support stays in the code for research. `create_app` and `zoro voice` turn English-only on
+with `SettingsStore.english_only`. The earlier Hindi and Hinglish results in this document are kept as a record.
 
 ## 6. Wake word ("Hey Zoro")
 
@@ -211,7 +213,7 @@ socket, which accepts only these keys). Unknown keys and out-of-range values are
 | `voice_mode` | `push_to_talk` | `push_to_talk`, `continuous`, `wake_word` |
 | `voice_input_device`, `voice_output_device` | `null` (system default) | A device name; `null` clears it |
 | `voice_ptt_shortcut` | `Ctrl+Shift+Space` | Up to 3 of Ctrl/Alt/Shift/Meta, then Space, F1–F12, A–Z or 0–9 |
-| `voice_language` | `inherit` | `inherit`, `auto`, `en`, `hi`, `hinglish` |
+| `voice_language` | `en` | `en` only ([section 5](#5-language-english-only)) |
 | `voice_stt_model` | `small` | `tiny`, `base`, `small`, `medium` |
 | `voice_stt_device` | `auto` | `auto`, `cpu`, `cuda` |
 | `voice_stt_compute` | `auto` | `auto`, `int8`, `int8_float16`, `float16` (`float16` is not valid on the CPU and becomes `int8`) |
@@ -226,7 +228,7 @@ socket, which accepts only these keys). Unknown keys and out-of-range values are
 | `voice_speak_typed` | `false` | Read typed replies aloud too |
 | `voice_tts_engine` | `piper` | Engine id; an engine that is not installed is reported, never guessed |
 | `voice_tts_voice` | `null` (automatic) | An installed voice id |
-| `voice_hinglish_voice` | `english` | `english`, `hindi` |
+| `voice_hinglish_voice` | `english` | `english` only; not used |
 | `voice_tts_speed` | `1.0` | 0.5–2.0 |
 | `voice_volume` | `0.8` | 0–1 |
 | `voice_wake_model_path` | `null` | A `.onnx` path |
@@ -380,7 +382,7 @@ backend\.venv\Scripts\python -m zoro voice download-stt small
 backend\.venv\Scripts\python -m zoro voice voices          # expect: your voice listed with its language
 backend\.venv\Scripts\python -m zoro voice speak-test      # expect: you HEAR a sentence; "first audio after ... ms"
 
-# 7. Speech recognition. Say a sentence in English, then Hindi, then Hinglish.
+# 7. Speech recognition. Say a sentence in English.
 backend\.venv\Scripts\python -m zoro voice stt-test 6      # expect: your words, the language, "Ran on cuda|cpu in ... s"
 
 # 8. The app. Expect: Voice settings load; enable the microphone; press Ctrl+Shift+Space and talk.
@@ -407,8 +409,7 @@ run with Ollama stopped (ZORO should say it cannot reach the model); close and r
 | "GPU ran out of memory" | Ollama or a game is using the VRAM. Pick CPU, a smaller model, or run `ollama stop <model>`. |
 | First answer is slow | The speech model and Ollama's model load on first use. |
 | ZORO cannot hear itself stop / keeps interrupting itself | Turn off *Let me interrupt by talking*, or use headphones. |
-| Hindi sounds English | No Hindi Piper voice is installed (ZORO says so). Add one to the voices folder. |
-| Hinglish text mispronounced | Try *Hinglish replies use* → the other option. |
+| Hindi or Hinglish speech becomes odd English | Voice is English only ([section 5](#5-language-english-only)). |
 | "Hey Zoro" does nothing | There is no model: [section 6](#6-wake-word-hey-zoro). The mic button works as a manual wake. |
 | Shortcut does nothing | It only works while the ZORO window has focus, and not while Settings is open. Check it is not taken by another app. |
 | "Piper is not installed" / "faster-whisper is not installed" | The matching extra is missing: see [section 1](#1-install). |

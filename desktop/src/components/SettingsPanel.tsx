@@ -2,19 +2,12 @@ import { useEffect, useState } from "react";
 
 import { getAutostart, setAutostart } from "../lib/platform";
 import type { AiApi, VoiceApi } from "../lib/backend";
-import { ASSISTANT_STATES, type AssistantState, type Language, type SettingsPatch, type UserSettings } from "../lib/types";
+import { ASSISTANT_STATES, type AssistantState, type SettingsPatch, type UserSettings } from "../lib/types";
 import { AiSettings } from "./AiSettings";
 import { STATE_LABELS } from "./Reactor";
 import { Group, Toggle } from "./settingsParts";
 import { VoiceSettings, type VoiceSettingsActions } from "./VoiceSettings";
 import type { VoiceView } from "../lib/voiceState";
-
-const LANGUAGES: { value: Language; label: string }[] = [
-  { value: "auto", label: "Automatic (match my language)" },
-  { value: "en", label: "English" },
-  { value: "hi", label: "हिन्दी (Hindi)" },
-  { value: "hinglish", label: "Hinglish" },
-];
 
 interface SettingsPanelProps {
   settings: UserSettings | null;
@@ -100,22 +93,6 @@ export function SettingsPanel({
                 checked={settings.start_minimised}
                 onChange={(v) => apply({ start_minimised: v })}
               />
-            </Group>
-
-            <Group title="Language">
-              <label className="setting-row">
-                <span className="setting-label">Response language</span>
-                <select
-                  value={settings.language}
-                  onChange={(e) => apply({ language: e.target.value as Language })}
-                >
-                  {LANGUAGES.map((l) => (
-                    <option key={l.value} value={l.value}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </Group>
 
             {api ? (

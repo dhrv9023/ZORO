@@ -2,6 +2,15 @@
 
 All notable changes to ZORO are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] — English-only voice — 2026-12-12
+
+### Changed
+- The app is English only: speech is decoded as English, replies are in English (typed chat too) and an
+  English voice always speaks, `en_US-ljspeech-medium` by default. The API refuses other languages.
+- Settings no longer offer a language, a Hindi voice or a speech model choice. The tested `small` model is the
+  default; a model saved earlier keeps working, and the others remain available through the API and command line.
+- Language settings saved by earlier versions stay in the database but are not used.
+
 ## [Unreleased] — Voice on real hardware — 2026-12-04
 
 ### Added
