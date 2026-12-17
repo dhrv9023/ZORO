@@ -61,4 +61,8 @@ class PermissionPolicy:
         return Decision(Verdict.ALLOW)
 
 
-DEFAULT_POLICY = PermissionPolicy(reversible=frozenset({"remember"}))
+DEFAULT_POLICY = PermissionPolicy(
+    reversible=frozenset(
+        {"remember", "open_app", "focus_app", "minimize_app", "maximize_app", "restore_app"}
+    )
+)

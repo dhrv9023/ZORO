@@ -6,6 +6,7 @@ at least 3 characters per term; shorter queries fall back to LIKE.
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 from typing import Literal
@@ -13,7 +14,9 @@ from typing import Literal
 from pydantic import BaseModel
 
 from zoro.memory.database import Database
-from zoro.security.secret_filter import secret_reason
+from zoro.security.credential_guard import REFUSAL, memory_refusal
+
+log = logging.getLogger(__name__)
 
 Kind = Literal["fact", "preference", "note"]
 Source = Literal["assistant", "user"]
@@ -46,15 +49,17 @@ def _memory(row: sqlite3.Row) -> Memory:
     return Memory(**dict(row))
 
 
-def _clean(content: str) -> str:
+def _clean(content: str, request: str | None = None) -> str:
+    """The only way text reaches the table: every write goes through here."""
     text = " ".join(content.split())
     if not text:
         raise MemoryRejected("Memory is empty")
     if len(text) > MAX_LENGTH:
         raise MemoryRejected(f"Memory is longer than {MAX_LENGTH} characters")
-    reason = secret_reason(text)
+    reason = memory_refusal(content, request) or memory_refusal(text)
     if reason:
-        raise MemoryRejected(f"Not saved: it looks like {reason}. ZORO never stores secrets.")
+        log.info("Refused a memory write: %s", reason)
+        raise MemoryRejected(REFUSAL)
     return text
 
 
@@ -70,8 +75,16 @@ class MemoryStore:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    def add(self, content: str, kind: Kind = "fact", source: Source = "assistant") -> Memory:
-        text = _clean(content)
+    def add(
+        self,
+        content: str,
+        kind: Kind = "fact",
+        source: Source = "assistant",
+        *,
+        request: str | None = None,
+    ) -> Memory:
+        """`request` is what the user said, when a model is the one proposing the memory."""
+        text = _clean(content, request)
         existing = self._db.fetchone("SELECT * FROM memories WHERE lower(content) = lower(?)", (text,))
         if existing is not None:
             self._db.execute(f"UPDATE memories SET updated_at = {_NOW} WHERE id = ?", (existing["id"],))

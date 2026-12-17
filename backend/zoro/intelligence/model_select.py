@@ -1,6 +1,7 @@
 """Pick a default model per provider and tier from the provider's *live* model list.
 
-Nothing here hardcodes a model ID: an explicit user choice wins, otherwise the newest/most
+Only Gemini has a fixed default (catalog.DEFAULT_GEMINI_MODEL), because its price has to be known to
+stay within budget, and it must be on the live list. Elsewhere an explicit user choice wins, otherwise the newest/most
 suitable model actually offered by the provider is chosen. OpenRouter defaults to ':free'
 models only, so a paid model is used only when the user selects it.
 """
@@ -11,7 +12,7 @@ import re
 from collections.abc import Callable
 from typing import Literal
 
-from zoro.intelligence.catalog import ProviderId
+from zoro.intelligence.catalog import DEFAULT_GEMINI_MODEL, ProviderId
 from zoro.intelligence.types import ModelInfo
 from zoro.memory.provider_settings import ProviderPrefs
 
@@ -22,7 +23,6 @@ _NON_CHAT = re.compile(
     r"native-audio|live|veo|learnlm|gemma|rerank|transcribe|audio|realtime|search)",
     re.IGNORECASE,
 )
-_UNSTABLE = re.compile(r"(preview|exp|experimental|beta)", re.IGNORECASE)
 _PARAMS = re.compile(r"(\d+(?:\.\d+)?)b\b", re.IGNORECASE)
 _VERSION = re.compile(r"(\d+(?:\.\d+)?)")
 
@@ -75,17 +75,7 @@ def _pick_claude(models: list[ModelInfo], tier: Tier) -> str | None:
 
 
 def _pick_gemini(models: list[ModelInfo], tier: Tier) -> str | None:
-    stable = [m for m in models if not _UNSTABLE.search(m.id)]
-    prefs: list[Callable[[str], bool]]
-    if tier == "fast":
-        prefs = [lambda i: "flash-lite" in i, lambda i: "flash" in i]
-    else:
-        prefs = [lambda i: "pro" in i, lambda i: "flash" in i and "lite" not in i]
-    for wanted in prefs:
-        matching = [m for m in stable if wanted(m.id)]
-        if matching:
-            return max(matching, key=lambda m: (_version(m.id), m.id)).id
-    return None
+    return next((m.id for m in models if m.id == DEFAULT_GEMINI_MODEL), None)
 
 
 def _pick_groq(models: list[ModelInfo], tier: Tier) -> str | None:

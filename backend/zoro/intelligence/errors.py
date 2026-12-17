@@ -43,6 +43,10 @@ class Offline(ProviderError):
     retryable = True
 
 
+class ConnectionLost(Offline):
+    """The connection broke after the request was sent: the provider may have charged for it."""
+
+
 class InvalidRequest(ProviderError):
     code = "invalid_request"
 
@@ -60,6 +64,12 @@ class EmptyResponse(ProviderError):
 
     code = "empty_response"
     retryable = True
+
+
+class MalformedOutput(ProviderError):
+    """A structured reply that does not fit its schema."""
+
+    code = "malformed_output"
 
 
 def parse_retry_after(value: str | None) -> float | None:

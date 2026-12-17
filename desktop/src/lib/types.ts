@@ -49,7 +49,7 @@ export interface StatusResponse {
 
 export type Language = "auto" | "en" | "hi" | "hinglish";
 
-export type AiMode = "local_only" | "auto" | "cloud_preferred" | "pinned";
+export type AiMode = "local_only" | "hybrid" | "auto" | "cloud_preferred" | "pinned";
 export type ProviderId = "ollama" | "groq" | "gemini" | "openrouter" | "claude" | "custom";
 export type CloudProviderId = Exclude<ProviderId, "ollama">;
 export type CostClass = "free" | "paid" | "unknown";
@@ -65,6 +65,8 @@ export interface UserSettings {
   cloud_consent_at: string | null;
   allow_paid: boolean;
   monthly_budget_usd: number;
+  monthly_budget_inr: number;
+  usd_inr_rate: number;
   local_model: string;
   fast_order: CloudProviderId[];
   deep_order: CloudProviderId[];
@@ -131,6 +133,8 @@ export interface ChatAction {
   call_id: string | null;
   description: string;
   state: ActionState;
+  /** Why it ended, as recorded by the backend. */
+  error_code?: string | null;
   cancel_requested: boolean;
 }
 
@@ -239,6 +243,9 @@ export interface UsageView {
   };
   monthly_budget_usd: number;
   remaining_usd: number;
+  limit_inr: number;
+  spent_inr: number;
+  remaining_inr: number;
   allow_paid: boolean;
 }
 

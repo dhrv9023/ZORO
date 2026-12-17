@@ -50,6 +50,12 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A test must never open a real application or move the user's windows.
+    monkeypatch.setattr("zoro.services._desktop", lambda: None)
+
+
 @pytest.fixture
 def config(tmp_path: Path) -> AppConfig:
     return AppConfig(

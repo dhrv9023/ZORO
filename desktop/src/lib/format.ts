@@ -35,6 +35,8 @@ export function formatRelativeTime(iso: string, now: number = Date.now()): strin
   return new Date(then).toLocaleDateString();
 }
 
+export const formatInr = (value: number): string => `₹${value.toFixed(2)}`;
+
 export function formatUsd(value: number): string {
   if (value === 0) return "$0";
   return value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`;

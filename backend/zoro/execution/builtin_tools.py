@@ -1,4 +1,5 @@
-"""Built-in tools. Read-only, except `remember`, which writes only ZORO's own memory."""
+"""Built-in tools. Read-only, except `remember`, which writes only ZORO's own memory, and the
+desktop tools, which open approved applications and arrange their windows."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from zoro.execution.desktop_tools import register_desktop_tools
 from zoro.execution.registry import (
     Permission,
     Tool,
@@ -19,6 +21,7 @@ from zoro.execution.registry import (
 )
 from zoro.intelligence.intent import Intent
 from zoro.memory.memories import MemoryRejected
+from zoro.security.credential_guard import REFUSAL
 
 
 class NoArgs(ToolArgs):
@@ -76,8 +79,12 @@ async def get_datetime(ctx: ToolContext, _: NoArgs) -> str:
 
 async def remember(ctx: ToolContext, args: RememberArgs) -> str:
     svc = ctx.services
+    if ctx.user_request is None:  # without it the content cannot be judged
+        raise ToolUserError(REFUSAL)
     try:
-        memory = await svc.db.run(svc.memories.add, args.content, args.kind, "assistant")
+        memory = await svc.db.run(
+            svc.memories.add, args.content, args.kind, "assistant", request=ctx.user_request
+        )
     except MemoryRejected as exc:
         raise ToolUserError(str(exc)) from None
     return f"Saved memory #{memory.id}: {memory.content}"
@@ -144,4 +151,5 @@ def build_registry() -> ToolRegistry:
         RecentArgs, list_recent_conversations,
         permission=Permission.READ_ONLY, idempotent=True, private=True,
     ))
+    register_desktop_tools(registry)
     return registry

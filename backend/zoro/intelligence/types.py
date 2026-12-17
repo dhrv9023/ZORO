@@ -74,6 +74,7 @@ class ChatRequest(BaseModel):
     tools: list[ToolSpec] = Field(default_factory=list)
     max_output_tokens: int = 2048
     effort: Effort | None = None
+    output_schema: dict[str, Any] | None = None  # ask for JSON of this form instead of prose
 
 
 class Pricing(BaseModel):

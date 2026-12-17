@@ -24,7 +24,9 @@ from zoro.memory.database import Database
 log = logging.getLogger(__name__)
 
 Language = Literal["auto", "en", "hi", "hinglish"]
-AiMode = Literal["local_only", "auto", "cloud_preferred", "pinned"]
+AiMode = Literal["local_only", "hybrid", "auto", "cloud_preferred", "pinned"]
+# No setting can raise the monthly cloud limit above this.
+HARD_LIMIT_INR = 200.0
 ModelName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:/@\-]{1,120}$")]
 
 # Phase 3: voice
@@ -100,6 +102,8 @@ class UserSettings(BaseModel):
     cloud_consent_at: str | None = None
     allow_paid: bool = False
     monthly_budget_usd: float = Field(default=5.0, ge=0, le=1000)
+    monthly_budget_inr: float = Field(default=150.0, ge=0, le=HARD_LIMIT_INR)
+    usd_inr_rate: float = Field(default=100.0, ge=80, le=200)  # budget.py adds a margin on top
     local_model: ModelName = "qwen2.5:3b"
     fast_order: list[CloudProviderId] = Field(default_factory=lambda: list(DEFAULT_FAST_ORDER))
     deep_order: list[CloudProviderId] = Field(default_factory=lambda: list(DEFAULT_DEEP_ORDER))
@@ -158,6 +162,8 @@ class SettingsPatch(BaseModel):
     ai_mode: AiMode | None = None
     allow_paid: bool | None = None
     monthly_budget_usd: float | None = Field(default=None, ge=0, le=1000)
+    monthly_budget_inr: float | None = Field(default=None, ge=0, le=HARD_LIMIT_INR)
+    usd_inr_rate: float | None = Field(default=None, ge=80, le=200)
     local_model: ModelName | None = None
     fast_order: list[CloudProviderId] | None = None
     deep_order: list[CloudProviderId] | None = None

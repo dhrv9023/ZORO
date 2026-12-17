@@ -102,7 +102,7 @@ online. Every cloud provider is optional.
 |---|---|---|
 | Ollama (local) | `ollama pull qwen2.5:3b` (`qwen3:4b` is an alternative to benchmark) | Free |
 | Groq | API key from console.groq.com | Free tier (rate-limited) |
-| Google Gemini | API key from aistudio.google.com | Free tier. **Google may use free-tier prompts to improve its products** |
+| Google Gemini | API key from aistudio.google.com | Counted at list price within the rupee limit. **Google may use free-tier prompts to improve its products** |
 | OpenRouter | API key from openrouter.ai | Only `:free` models unless you pick a paid one |
 | Claude API | API key from console.anthropic.com (**not** included in Claude Pro) | Paid per token |
 | Custom | Any OpenAI-compatible server (LM Studio, llama.cpp, vLLM…) | Blocked until you declare its billing |
@@ -113,12 +113,12 @@ To use a cloud provider:
    and never shown again. You can also store it from a terminal with
    `backend\.venv\Scripts\python -m zoro keys set groq`, or set it as an environment variable.
 2. Switch the provider on, and use **Test connection** to check the key.
-3. Change **AI mode** to Automatic, Cloud first or Pinned. The first time, ZORO shows what will be
+3. Change **AI mode** to Hybrid (recommended), Automatic, Cloud first or Pinned. The first time, ZORO shows what will be
    sent and each provider's privacy terms, and asks for your consent.
 
 Paid models stay blocked until you turn on **Allow paid models**. Before every paid request, ZORO
-checks this month's spend plus that request's worst-case cost against your budget (default $5 a
-month). A model with an unknown price is never called, and when a provider fails ZORO never
+checks this month's spend plus that request's worst-case cost against your monthly limit
+(₹150 unless you change it, never above ₹200). A model with an unknown price is never called, and when a provider fails ZORO never
 switches you to a paid one on its own. Every reply shows which provider and model answered, and
 whether it ran locally or in the cloud.
 
@@ -197,8 +197,9 @@ environment. They use free tiers and free models only. The paid Claude test also
   the UI, the database, WebSocket events or logs.
 - Cloud AI needs recorded consent, and paid AI needs a separate opt-in plus a budget.
 - Memories that look like passwords, keys, PINs, card numbers or ID numbers are refused.
-- AI tools are limited to reading system status and time and managing ZORO's own memory. There is
-  no shell, code execution, file writing or app control. Voice cannot change that: a spoken request goes
+- AI tools are limited to reading system status and time, managing ZORO's own memory, and opening and arranging
+  the windows of a fixed list of applications when you ask. There is no shell, code execution, file writing,
+  typing, clicking or closing of apps. Voice cannot change that: a spoken request goes
   through the same tool checks.
 - Voice is off until you turn it on, runs locally, never writes audio to disk, never logs transcripts, and
   needs the same token as everything else ([VOICE.md](VOICE.md#10-privacy-and-security)).

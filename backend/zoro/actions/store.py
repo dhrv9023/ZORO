@@ -25,6 +25,7 @@ from zoro.actions.model import (
 from zoro.execution.registry import Permission, Verification, VerificationStatus
 from zoro.intelligence.intent import IntentResult
 from zoro.memory.database import Database
+from zoro.security.credential_guard import holds_credential
 from zoro.security.secret_filter import mask_keys, secret_reason
 
 S = ActionState
@@ -48,7 +49,7 @@ def _stamp(moment: datetime) -> str:
 
 def safe_text(text: str, limit: int = MAX_TEXT) -> str:
     """Text as it may be kept in the log."""
-    if secret_reason(text):
+    if secret_reason(text) or holds_credential(text):
         return "[not stored: it may contain a secret]"
     return mask_keys(text)[:limit]
 

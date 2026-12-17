@@ -95,6 +95,11 @@ _NEEDS_OBJECT = re.compile(
 )
 _CONTACT = re.compile(rf"(?:call|phone|ring|dial|text|message|e-?mail|ping)\s+(?:{_PERSON}|[+\d][\d\s-]{{3,}})\b|"
     r"(?:text|message|e-?mail)\s+\w+\s+(?:about|that|saying)\b")
+# Window commands: only when what follows is an application or a window.
+_ARRANGE = re.compile(
+    rf"(?:focus(?: on)?|bring|restore|jump to|go back to|switch (?:back|over) to|un-?(?:minimi[sz]e|maximi[sz]e))\s+"
+    rf"(?:the |my )?(?:previous |last )?(?:(?:google|microsoft|ms|windows|mozilla) )?(?:{_APPS}|windows?|web browser|browser)(?!\w)"
+)
 # Everyday phrases that only look like commands.
 _IDIOM = re.compile(
     r"(?:open up (?:to|about)|close to|play (?:a game|games|along|the role|devil|with|dumb)|"
@@ -190,6 +195,11 @@ _RECALL_MEMORY = re.compile(
 _FORGET_MEMORY = re.compile(r"^(?:forget|stop remembering)\s+(?!to\b|it$)")
 
 
+# Shared with zoro/desktop/requests.py, which reads the same sentences.
+LEAD_IN = _LEAD_IN
+POLITE = _POLITE
+
+
 # --- sentence analysis --------------------------------------------------------------------------
 
 
@@ -200,12 +210,15 @@ def _normalise(text: str) -> str:
     return " ".join(text.lower().split())
 
 
+normalise_text = _normalise
+
+
 def _is_command(clause: str) -> bool:
     """Does this clause, read as an imperative, tell a computer to do something?"""
     clause = _LEAD_IN.sub("", clause).strip(" .!?,")
     if not clause or _IDIOM.match(clause) or _STATEMENT.match(clause) or _STOP_DOING.match(clause):
         return False
-    if _ANY_OBJECT.match(clause) or _CONTACT.match(clause) or _CREATES_THING.match(clause):
+    if any(p.match(clause) for p in (_ANY_OBJECT, _ARRANGE, _CONTACT, _CREATES_THING)):
         return True
     verb = _NEEDS_OBJECT.match(clause)
     if verb is None or clause.startswith(("create", "make")):  # "create a script that ..." is writing

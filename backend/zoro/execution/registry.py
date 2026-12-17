@@ -15,6 +15,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from zoro.intelligence.intent import Intent
 from zoro.intelligence.types import ToolSpec
 
 if TYPE_CHECKING:
+    from zoro.desktop.requests import DesktopRequest
     from zoro.services import Services
 
 log = logging.getLogger(__name__)
@@ -57,6 +59,9 @@ class ToolArgs(BaseModel):
 class ToolContext:
     services: Services
     conversation_id: str | None
+    user_request: str | None = None  # set by the action engine, not by a model
+    # The operation and application the backend resolved ("it" already replaced), if any.
+    desktop: DesktopRequest | None = None
 
 
 class VerificationStatus(StrEnum):
@@ -87,6 +92,26 @@ class Permit:
     operation_key: str
 
 
+@dataclass(frozen=True)
+class Prepared:
+    """A proposal settled into one definite operation, before it is recorded or authorised."""
+
+    args: ToolArgs  # canonical: this is what is recorded, keyed and run
+    description: str  # how the user is told about it
+
+
+class ToolRefused(Exception):
+    """The proposal cannot become an operation. The message is safe to show the user.
+
+    `final` means another proposal would not help: the request itself is the problem.
+    """
+
+    def __init__(self, code: str, message: str, final: bool = True) -> None:
+        super().__init__(message)
+        self.code = code
+        self.final = final
+
+
 def operation_key(tool: str, arguments: dict[str, Any]) -> str:
     """Identifies one exact operation: the tool and every validated argument."""
     canonical = json.dumps([tool, arguments], sort_keys=True, ensure_ascii=False, default=str)
@@ -108,6 +133,15 @@ class Tool:
     private: bool = dc_field(default=False, kw_only=True)
     # What the user must be asking for. None means the default for the permission class.
     intents: frozenset[Intent] | None = dc_field(default=None, kw_only=True)
+    # Narrows further, by the user's words. The tool is neither offered nor accepted otherwise.
+    relevant: Callable[[str], bool] | None = dc_field(default=None, kw_only=True)
+    # Settles the arguments against the user's words, or raises ToolRefused. Changes nothing.
+    prepare: Callable[[ToolContext, Any], Awaitable[Prepared]] | None = dc_field(
+        default=None, kw_only=True
+    )
+
+    def suits(self, user_request: str | None) -> bool:
+        return self.relevant is None or self.relevant(user_request or "")
 
 
 @dataclass(frozen=True)
@@ -236,6 +270,9 @@ class ToolRegistry:
         except ToolUserError as exc:
             return done("failed", str(exc))
         except Exception:
-            log.exception("Tool %s raised", name)
+            if tool.private:  # the exception could quote personal arguments
+                log.error("Tool %s raised %s", name, sys.exc_info()[0].__name__)  # type: ignore[union-attr]
+            else:
+                log.exception("Tool %s raised", name)
             return done("unknown", "The tool failed unexpectedly")
         return done("succeeded", content)

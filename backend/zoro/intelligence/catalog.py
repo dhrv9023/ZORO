@@ -16,6 +16,9 @@ CloudProviderId = Literal["groq", "gemini", "openrouter", "claude", "custom"]
 PROVIDER_IDS: tuple[ProviderId, ...] = ("ollama", "groq", "gemini", "openrouter", "claude", "custom")
 CLOUD_PROVIDER_IDS: tuple[CloudProviderId, ...] = ("groq", "gemini", "openrouter", "claude", "custom")
 
+# Used for Gemini unless another model is chosen in settings. Checked 2026-12-13.
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
 DEFAULT_FAST_ORDER: list[CloudProviderId] = ["groq", "gemini", "claude"]
 DEFAULT_DEEP_ORDER: list[CloudProviderId] = ["gemini", "openrouter", "claude"]
 
@@ -70,16 +73,17 @@ CATALOG: dict[ProviderId, ProviderInfo] = {
         name="Google Gemini",
         location="cloud",
         needs_key=True,
-        default_billing="free_tier",
+        default_billing="paid",
         billing_note=(
-            "Assumed free tier. If your Google AI project has billing enabled, set billing to "
-            "Paid and enter prices."
+            "Always counted at Google's list price, even if your key is on the free tier, so the "
+            "monthly limit holds either way. Needs 'Allow paid models'."
         ),
         privacy=PrivacyInfo(
             summary=(
                 "Free tier: Google's Gemini API terms allow Google to use content you submit "
                 "to provide, improve and develop its products, and humans may review it. "
-                "Paid tier: Google states it does not use prompts to improve its products."
+                "Paid tier: Google states it does not use prompts to improve its products, but "
+                "may keep request logs for up to 55 days unless you switch logging off in AI Studio."
             ),
             policy_url="https://ai.google.dev/gemini-api/terms",
         ),

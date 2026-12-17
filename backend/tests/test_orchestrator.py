@@ -10,6 +10,7 @@ import pytest
 
 from tests.conftest import MemoryKeyring
 from zoro.config import AppConfig
+from zoro.intelligence import gateway as gateway_module
 from zoro.intelligence import orchestrator as orch_module
 from zoro.intelligence.base import Provider
 from zoro.intelligence.budget import BudgetBlocked, BudgetGuard
@@ -172,9 +173,10 @@ def test_budget_guard(env: Env) -> None:
     svc = env.svc
     guard = BudgetGuard(svc.db, svc.usage)
     settings = svc.settings.get()
+    held: list[int | None] = []
 
     async def check(model: ResolvedModel, tokens: int = 1000) -> None:
-        await guard.check(svc.settings.get(), model, tokens, 1000)
+        held.append(await guard.reserve(svc.settings.get(), model, tokens, 1000))
 
     with pytest.raises(BudgetBlocked):
         run(lambda: check(_paid(None)))
@@ -186,7 +188,7 @@ def test_budget_guard(env: Env) -> None:
     run(lambda: check(_paid(1.0)))  # worst case $0.002
     with pytest.raises(BudgetBlocked):
         run(lambda: check(_paid(1.0), tokens=2_000_000))  # worst case > $1
-    cost = run(lambda: guard.record(_paid(1.0), Usage(500_000, 499_000), None))
+    cost = run(lambda: guard.settle(held[-1], _paid(1.0), Usage(500_000, 499_000)))
     assert cost == pytest.approx(0.999)
     with pytest.raises(BudgetBlocked):
         run(lambda: check(_paid(1.0)))  # $0.999 spent + $0.002 > $1
@@ -291,7 +293,7 @@ def test_cancel_keeps_partial_text(env: Env) -> None:
 
 
 def test_timeout_and_no_provider(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(orch_module.FIRST_CHUNK_TIMEOUT, "local", 0.05)
+    monkeypatch.setitem(gateway_module.FIRST_CHUNK_TIMEOUT, "local", 0.05)
     monkeypatch.setattr(orch_module, "ERROR_RESET_S", 0.01)
     env.fakes["ollama"].scripts = [[1.0, TextDelta("late")]]
     events = run(lambda: _turn(env, "hello"))

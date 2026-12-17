@@ -90,6 +90,8 @@ class OllamaProvider(Provider):
             "keep_alive": KEEP_ALIVE,
             "options": {"num_ctx": NUM_CTX, "num_predict": request.max_output_tokens},
         }
+        if request.output_schema:
+            body["format"] = request.output_schema
         if request.tools:
             body["tools"] = [
                 {

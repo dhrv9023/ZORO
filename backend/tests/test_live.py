@@ -78,7 +78,9 @@ async def _pick(provider: Provider, provider_id: ProviderId) -> str:
     assert model, f"no suitable fast model among {len(models)}"
     info = next((m for m in models if m.id == model), None)
     billing = resolve_billing(provider_id, model, info, ProviderPrefs())
-    assert billing.cost_class == "free", f"{model} is not free ({billing.note}); refusing to call it"
+    # Gemini is always counted as paid; this one prompt costs well under a paisa at list price.
+    allowed = ("free", "paid") if provider_id == "gemini" else ("free",)
+    assert billing.cost_class in allowed, f"{model} is not free ({billing.note}); refusing to call it"
     return model
 
 

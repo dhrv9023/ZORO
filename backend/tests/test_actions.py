@@ -387,7 +387,20 @@ def test_only_the_engine_calls_tools() -> None:
             ) or (node.func.attr.startswith("create_subprocess")):
                 shells.add(path.name)
     assert callers == {"engine.py"}
-    assert shells == {"telemetry.py"}  # a fixed `nvidia-smi` query from Phase 1, not a tool
+    # telemetry: a fixed `nvidia-smi` query from Phase 1, not a tool.
+    # winapi: starts one approved application found by the catalog, without arguments.
+    assert shells == {"telemetry.py", "winapi.py"}
+    source = (root / "desktop" / "winapi.py").read_text(encoding="utf-8")
+    popen = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "subprocess.Popen"
+    ]
+    assert len(popen) == 1 and ast.unparse(popen[0].args[0]) == "[path]"
+    assert {k.arg: ast.unparse(k.value) for k in popen[0].keywords}["shell"] == "False"
+    for forbidden in ("SendInput", "keybd_event", "mouse_event", "TerminateProcess", "WM_CLOSE",
+                      "PostMessage", "SendMessage", "ShellExecute"):  # fmt: skip
+        assert forbidden not in source
 
 
 # --- approval -----------------------------------
@@ -819,7 +832,9 @@ def test_status_is_answered_from_the_record_and_creates_nothing(chat: Chat) -> N
     chat.say("open Chrome", call("open_app", app="Chrome"))
     before = len(chat.rig.store.recent())
     shown, _ = chat.say("Did you open Chrome?")
-    assert shown.startswith("Done: Open app") and chat.models_asked == 0
+    # Said as history, with its time, so it cannot read as something just done.
+    assert shown.startswith("From my records. At ") and "Done: Open app" in shown
+    assert chat.models_asked == 0
     assert len(chat.rig.store.recent()) == before and chat.rig.world.calls == 1
 
 
@@ -894,10 +909,10 @@ def test_stopping_a_turn_reports_what_is_known(chat: Chat) -> None:
 
 
 def test_without_a_tool_for_it_no_model_is_asked(config: AppConfig, keyring: MemoryKeyring) -> None:
-    """ZORO as shipped: it has no tool that operates the computer."""
+    """ZORO as shipped: its tools open and arrange approved applications, and nothing else."""
     env = Env(config, keyring)
     env.fakes["ollama"].scripts = [reply("Opened it!")]
-    for text in ("Open Chrome", "Delete report.pdf", "Set a timer for ten minutes"):
+    for text in ("Close Chrome", "Delete report.pdf", "Set a timer for ten minutes"):
         events = run(lambda text=text: _turn(env, text))
         shown = "".join(e["data"]["text"] for e in events if e["type"] == "chat.delta")
         assert (
@@ -978,10 +993,18 @@ def test_the_api_needs_a_token_and_the_exact_operation(
     assert rig.world.calls == 1
 
 
-def test_production_allows_only_memory_writes(config: AppConfig, keyring: MemoryKeyring) -> None:
+def test_production_allows_only_memory_writes_and_arranging_apps(
+    config: AppConfig, keyring: MemoryKeyring
+) -> None:
     svc = Services.create(config, keyring)
     writes = [n for n in svc.tools.names() if svc.tools.get(n).permission != Permission.READ_ONLY]  # type: ignore[union-attr]
-    assert writes == ["remember"] and svc.actions.policy.reversible == {"remember"}
+    allowed = {
+        "remember", "open_app", "focus_app", "minimize_app", "maximize_app", "restore_app",
+    }  # fmt: skip
+    assert set(writes) == allowed and svc.actions.policy.reversible == allowed
+    for name in writes:
+        tool = svc.tools.get(name)
+        assert tool is not None and tool.permission == Permission.REVERSIBLE
     assert svc.settings.update(SettingsPatch(reduce_motion=True)).reduce_motion
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 import time
 from dataclasses import dataclass, field
 
@@ -8,6 +9,9 @@ from zoro.actions.store import ActionStore
 from zoro.config import AppConfig
 from zoro.core.events import EventBus
 from zoro.core.state import StateManager
+from zoro.desktop.catalog import AppCatalog
+from zoro.desktop.control import DesktopControl
+from zoro.desktop.winapi import DesktopApi, Win32
 from zoro.execution.builtin_tools import build_registry
 from zoro.execution.registry import ToolRegistry
 from zoro.intelligence.registry import ProviderFactory, ProviderRegistry
@@ -19,6 +23,14 @@ from zoro.memory.settings_store import SettingsStore
 from zoro.memory.usage import UsageLedger
 from zoro.security.keystore import KeyringBackend, KeyStore
 from zoro.system.health import HealthService, MetricsService
+
+
+def _desktop(api: DesktopApi | None = None) -> DesktopControl | None:
+    if api is None:
+        if sys.platform != "win32":
+            return None
+        api = Win32()
+    return DesktopControl(api, AppCatalog(api))
 
 
 @dataclass
@@ -38,6 +50,7 @@ class Services:
     actions: ActionEngine
     metrics: MetricsService
     health: HealthService
+    desktop: DesktopControl | None = None  # None where applications cannot be controlled
     started_at: float = field(default_factory=time.monotonic)
 
     @classmethod
@@ -74,6 +87,7 @@ class Services:
             actions=ActionEngine(db, bus, actions),
             metrics=MetricsService(config, bus),
             health=HealthService(config, db, settings),
+            desktop=_desktop(),
         )
 
     @property

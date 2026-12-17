@@ -12,6 +12,8 @@ export function defaultSettings(overrides: Partial<UserSettings> = {}): UserSett
     cloud_consent_at: null,
     allow_paid: false,
     monthly_budget_usd: 5,
+    monthly_budget_inr: 150,
+    usd_inr_rate: 100,
     local_model: "qwen2.5:3b",
     fast_order: ["groq", "gemini", "claude"],
     deep_order: ["gemini", "openrouter", "claude"],

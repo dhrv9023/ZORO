@@ -601,7 +601,7 @@ textarea {
 .tool-lines li::before { content: "› "; color: var(--accent); }
 .tool-lines li[data-status="error"], .tool-lines li[data-action="failed"] { color: var(--err); }
 .tool-lines li[data-action="completed"] { color: var(--ok); }
-.tool-lines li:is([data-action="unknown"], [data-action="awaiting_approval"], [data-action="partially_completed"]) { color: var(--warn); }
+.tool-lines li:is([data-action="unknown"], [data-action="clarify"], [data-action="refused"], [data-action="awaiting_approval"], [data-action="partially_completed"]) { color: var(--warn); }
 
 .message[data-kind="error"] p { color: var(--err); font-size: 13px; }
 .message-note { display: block; font-size: 11px; color: var(--warn); margin-top: 2px; }

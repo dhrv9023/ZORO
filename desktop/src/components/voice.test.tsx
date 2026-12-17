@@ -583,7 +583,7 @@ describe("SettingsPanel with voice", () => {
       deleteKey: vi.fn(),
       giveCloudConsent: vi.fn(),
       revokeCloudConsent: vi.fn(),
-      usage: vi.fn().mockResolvedValue({ usage: { month: "2026-12", paid_usd: 0, providers: [] }, monthly_budget_usd: 5, remaining_usd: 5, allow_paid: false }),
+      usage: vi.fn().mockResolvedValue({ usage: { month: "2026-12", paid_usd: 0, providers: [] }, monthly_budget_usd: 5, remaining_usd: 5, limit_inr: 150, spent_inr: 0, remaining_inr: 150, allow_paid: false }),
       memories: vi.fn().mockResolvedValue([]),
       deleteMemory: vi.fn(),
       ...voiceApi(),

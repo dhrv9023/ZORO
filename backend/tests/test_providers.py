@@ -113,7 +113,13 @@ def test_billing_classification() -> None:
     assert resolve_billing("openrouter", "z", None, prefs).cost_class == "unknown"
 
     assert resolve_billing("groq", "llama", None, prefs).cost_class == "free"
-    assert resolve_billing("gemini", "g", None, prefs).cost_class == "free"
+    # Gemini is counted at list price whatever is declared, and not used at an unknown price.
+    assert resolve_billing("gemini", "g", None, prefs).cost_class == "unknown"
+    for declared in (None, "free_tier", "free", "paid"):
+        told = ProviderPrefs(billing=declared, input_price_per_mtok=0, output_price_per_mtok=0)
+        found = resolve_billing("gemini", "gemini-3.5-flash-lite", None, told)
+        assert found.cost_class == "paid" and found.pricing is not None
+        assert (found.pricing.input_per_mtok, found.pricing.output_per_mtok) == (0.30, 2.50)
     assert resolve_billing("custom", "c", None, prefs).cost_class == "unknown"
     assert resolve_billing("custom", "c", None, ProviderPrefs(billing="free")).cost_class == "free"
     assert resolve_billing("groq", "l", None, ProviderPrefs(billing="paid")).cost_class == "unknown"
@@ -144,7 +150,8 @@ def test_model_selection_from_live_lists() -> None:
         "gemini-embedding-001",
     )
     assert choose_model("gemini", "fast", gemini, prefs, "q") == "gemini-3.5-flash-lite"
-    assert choose_model("gemini", "deep", gemini, prefs, "q") == "gemini-3.8-flash"
+    assert choose_model("gemini", "deep", gemini, prefs, "q") == "gemini-3.5-flash-lite"
+    assert choose_model("gemini", "deep", gemini[:1], prefs, "q") is None  # never a costlier one
 
     groq = _models("llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "whisper-large-v3")
     assert choose_model("groq", "fast", groq, prefs, "q") == "llama-3.1-8b-instant"
@@ -531,7 +538,7 @@ def test_registry_resolves_model_and_billing(config: AppConfig, keyring: MemoryK
 
     resolved = run(svc.providers.resolve("gemini", "fast"))
     assert (resolved.model, resolved.billing.cost_class, resolved.location) == (
-        "gemini-3.5-flash-lite", "free", "cloud"
+        "gemini-3.5-flash-lite", "paid", "cloud"
     )
     local = run(svc.providers.resolve("ollama", "fast"))
     assert (local.model, local.location) == ("qwen2.5:3b", "local")

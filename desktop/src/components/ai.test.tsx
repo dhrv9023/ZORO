@@ -41,6 +41,7 @@ function fakeApi(): AiApi & Record<string, ReturnType<typeof vi.fn>> {
     revokeCloudConsent: vi.fn().mockResolvedValue({ cloud_consent_at: null, ai_mode: "local_only" }),
     usage: vi.fn().mockResolvedValue({
       usage: { month: "2026-12", paid_usd: 0, providers: [] }, monthly_budget_usd: 5, remaining_usd: 5, allow_paid: false,
+      limit_inr: 150, spent_inr: 12.5, remaining_inr: 137.5,
     }),
     memories: vi.fn().mockResolvedValue([]),
     deleteMemory: vi.fn().mockResolvedValue(undefined),
@@ -68,6 +69,25 @@ describe("ConversationPanel (Phase 2)", () => {
     expect(screen.queryByText(/^open_app/)).toBeNull();
     rerender(<ConversationPanel messages={[entry("running", true)]} online onSend={() => true} />);
     expect(screen.getByText(/stop requested/)).toBeInTheDocument();
+  });
+
+  it("tells a question and a refusal apart from a failed attempt", () => {
+    const entry = (error_code: string | null): ChatEntry => ({
+      id: "r-a", role: "zoro", kind: "message", text: "x", at: 0, status: "complete",
+      tools: [{ call_id: "c1", name: "open_app", status: "error" }],
+      actions: [{ id: "x", call_id: null, description: "Open Chrome", state: "failed", error_code, cancel_requested: false }],
+    });
+    const { rerender } = render(<ConversationPanel messages={[entry("app_ambiguous")]} online onSend={() => true} />);
+    expect(screen.getByText("Needs your answer: Open Chrome")).toHaveAttribute("data-action", "clarify");
+    expect(screen.queryByText(/open_app/)).toBeNull();
+    for (const code of ["no_tool", "app_unknown", "app_not_installed", "not_allowed"]) {
+      rerender(<ConversationPanel messages={[entry(code)]} online onSend={() => true} />);
+      expect(screen.getByText("Refused: Open Chrome")).toHaveAttribute("data-action", "refused");
+    }
+    for (const code of ["tool_failed", "verification_failed", null]) {
+      rerender(<ConversationPanel messages={[entry(code)]} online onSend={() => true} />);
+      expect(screen.getByText("Not done: Open Chrome")).toHaveAttribute("data-action", "failed");
+    }
   });
 
   it("shows where a reply came from and the tools used", () => {
@@ -117,6 +137,31 @@ describe("ProviderCard", () => {
   it("cannot be switched on without a key", () => {
     render(<ProviderCard provider={provider()} api={fakeApi()} onChanged={() => {}} />);
     expect(screen.getByRole("switch", { name: "Use Groq" })).toBeDisabled();
+  });
+});
+
+describe("Gemini and the rupee limit", () => {
+  const gemini = provider({ id: "gemini", name: "Google Gemini" });
+
+  it("never offers a place to type the Gemini key", () => {
+    render(<ProviderCard provider={gemini} api={fakeApi()} onChanged={() => {}} />);
+    expect(screen.queryByLabelText("Google Gemini API key")).toBeNull();
+    expect(screen.getByText(/Set GEMINI_API_KEY in your Windows environment/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Google Gemini billing")).toBeNull();
+  });
+
+  it("offers Hybrid, and shows what is used and left in rupees", async () => {
+    const onChange = vi.fn().mockResolvedValue(undefined);
+    const settings = defaultSettings({ cloud_consent_at: "2026-12-02T00:00:00Z" });
+    render(<AiSettings settings={settings} api={fakeApi()} onChange={onChange} />);
+    expect(await screen.findByText("2026-12: about ₹12.50 of ₹150.00 used, ₹137.50 left")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("AI mode"), { target: { value: "hybrid" } });
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ai_mode: "hybrid" }));
+    const limit = screen.getByLabelText("Monthly limit in rupees");
+    expect(limit).toHaveAttribute("max", "200");
+    fireEvent.change(limit, { target: { value: "90" } });
+    fireEvent.blur(limit);
+    expect(onChange).toHaveBeenCalledWith({ monthly_budget_inr: 90 });
   });
 });
 

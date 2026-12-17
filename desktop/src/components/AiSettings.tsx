@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AiApi } from "../lib/backend";
-import { formatUsd } from "../lib/format";
+import { formatInr, formatUsd } from "../lib/format";
 import type {
   AiMode,
   CloudProviderId,
@@ -16,6 +16,7 @@ import type {
 
 const MODES: { value: AiMode; label: string; hint: string }[] = [
   { value: "local_only", label: "Local only", hint: "Everything stays on this PC (Ollama). Nothing is sent online." },
+  { value: "hybrid", label: "Hybrid", hint: "Answers on this PC. Only demanding questions with nothing private in them go to Google Gemini, within your monthly limit." },
   { value: "auto", label: "Automatic", hint: "Quick questions run locally; longer or harder ones may use the cloud providers you switch on." },
   { value: "cloud_preferred", label: "Cloud first", hint: "Uses the cloud providers you switch on, falling back to the local model." },
   { value: "pinned", label: "Pinned", hint: "Always uses the one provider you pick, falling back to the local model." },
@@ -40,8 +41,9 @@ export function ConsentModal({ providers, onAccept, onCancel }: ConsentModalProp
       <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="consent-title">
         <h3 id="consent-title">Allow cloud AI?</h3>
         <p>
-          When a cloud provider answers, your message, the recent conversation and any relevant saved memories are sent
-          to that company over the internet. Local-only mode never sends anything.
+          When a cloud provider answers, the message you just typed is sent to that company over the internet. Earlier
+          messages, saved memories and details of this PC are not, and a message that looks private stays here, though
+          that check can miss things. Local-only mode never sends anything.
         </p>
         <p>Only providers you switch on below are ever used, and paid models stay off unless you allow them.</p>
         <ul className="privacy-list">
@@ -177,7 +179,13 @@ export function ProviderCard({ provider, api, onChanged }: ProviderCardProps) {
         <p className="drawer-error">Paused: {provider.unavailable_reason}</p>
       ) : null}
 
-      {provider.needs_key || id === "custom" ? (
+      {id === "gemini" ? (
+        <p className="setting-hint">
+          {hasKey
+            ? "The key is read by ZORO's backend and is never shown here."
+            : "The key is not entered here. Set GEMINI_API_KEY in your Windows environment, then restart ZORO."}
+        </p>
+      ) : provider.needs_key || id === "custom" ? (
         <div className="key-row">
           <input
             ref={keyInput}
@@ -224,7 +232,7 @@ export function ProviderCard({ provider, api, onChanged }: ProviderCardProps) {
         />
       </label>
 
-      {id !== "claude" && id !== "openrouter" ? (
+      {id !== "claude" && id !== "openrouter" && id !== "gemini" ? (
         <label className="setting-row">
           <span className="setting-label">Billing</span>
           <select
@@ -239,7 +247,7 @@ export function ProviderCard({ provider, api, onChanged }: ProviderCardProps) {
           </select>
         </label>
       ) : null}
-      {prefs.billing === "paid" || id === "claude" ? (
+      {prefs.billing === "paid" || id === "claude" || id === "gemini" ? (
         <>
           {priceInput("input_price_per_mtok", "Input $ / million tokens")}
           {priceInput("output_price_per_mtok", "Output $ / million tokens")}
@@ -461,24 +469,45 @@ export function AiSettings({ settings, api, onChange }: AiSettingsProps) {
           </div>
         ) : null}
         <label className="setting-row">
-          <span className="setting-label">Monthly budget (USD)</span>
+          <span>
+            <span className="setting-label">Monthly limit (₹)</span>
+            <span className="setting-hint">Cloud requests stop here. ₹200 is the most it can be.</span>
+          </span>
           <input
             type="number"
             min={0}
-            max={1000}
-            step="0.5"
-            defaultValue={settings.monthly_budget_usd}
-            aria-label="Monthly budget"
+            max={200}
+            step="10"
+            defaultValue={settings.monthly_budget_inr}
+            aria-label="Monthly limit in rupees"
             onBlur={(e) => {
               const value = Number(e.target.value);
-              if (Number.isFinite(value) && value !== settings.monthly_budget_usd) void apply({ monthly_budget_usd: value });
+              if (e.target.value && value !== settings.monthly_budget_inr) void apply({ monthly_budget_inr: value });
+            }}
+          />
+        </label>
+        <label className="setting-row">
+          <span>
+            <span className="setting-label">Rupees per US dollar</span>
+            <span className="setting-hint">ZORO adds 25% for tax and bank charges</span>
+          </span>
+          <input
+            type="number"
+            min={80}
+            max={200}
+            step="1"
+            defaultValue={settings.usd_inr_rate}
+            aria-label="Rupees per US dollar"
+            onBlur={(e) => {
+              const value = Number(e.target.value);
+              if (e.target.value && value !== settings.usd_inr_rate) void apply({ usd_inr_rate: value });
             }}
           />
         </label>
         {usage ? (
           <div className="usage">
             <p className="setting-hint">
-              {usage.usage.month}: {formatUsd(usage.usage.paid_usd)} of {formatUsd(usage.monthly_budget_usd)} spent
+              {usage.usage.month}: about {formatInr(usage.spent_inr)} of {formatInr(usage.limit_inr)} used, {formatInr(usage.remaining_inr)} left
             </p>
             <ul>
               {usage.usage.providers.map((p) => (

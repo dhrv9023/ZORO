@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { formatRelativeTime } from "../lib/format";
-import type { ActionState, ChatEntry, ChatRoute, ConversationSummary } from "../lib/types";
+import type { ActionState, ChatAction, ChatEntry, ChatRoute, ConversationSummary } from "../lib/types";
 import { VoiceButton, VoiceDock, type VoiceControls } from "./VoiceDock";
 
 const TOOL_LABELS: Record<string, string> = {
@@ -10,6 +10,9 @@ const TOOL_LABELS: Record<string, string> = {
   remember: "Saved a memory",
   search_memory: "Searched memories",
   list_recent_conversations: "Listed recent chats",
+  is_app_running: "Checked an app",
+  list_running_apps: "Checked running apps",
+  list_available_apps: "Listed available apps",
 };
 
 const ACTION_LABELS: Record<ActionState, string> = {
@@ -25,6 +28,19 @@ const ACTION_LABELS: Record<ActionState, string> = {
   cancelled: "Cancelled",
   unknown: "Outcome unknown",
 };
+
+/** Endings that were never attempted read differently from attempts that failed. */
+const CLARIFY = new Set(["app_ambiguous"]);
+const REFUSED = new Set([
+  "no_tool", "multi_step", "not_allowed", "not_requested", "contains_secret", "app_unknown", "app_not_installed", "unavailable",
+]);
+
+function outcome(action: ChatAction): { kind: string; label: string } {
+  const code = action.state === "failed" ? (action.error_code ?? "") : "";
+  if (CLARIFY.has(code)) return { kind: "clarify", label: "Needs your answer" };
+  if (REFUSED.has(code)) return { kind: "refused", label: "Refused" };
+  return { kind: action.state, label: ACTION_LABELS[action.state] };
+}
 
 const STATUS_NOTES: Partial<Record<NonNullable<ChatEntry["status"]>, string>> = {
   cancelled: "Stopped",
@@ -49,7 +65,9 @@ function Entry({ entry }: { entry: ChatEntry }) {
   const streaming = entry.status === "streaming";
   // An operation is shown with its recorded state, so its plain tool line would only repeat it.
   const operations = new Set(entry.actions?.map((a) => a.call_id));
-  const tools = entry.tools?.filter((t) => !operations.has(t.call_id));
+  // A proposal the backend turned down is explained by the action line and the reply.
+  const declined = entry.actions?.some((a) => a.state === "failed" && a.call_id === null) ?? false;
+  const tools = entry.tools?.filter((t) => !operations.has(t.call_id) && !(declined && t.status === "error"));
   return (
     <li className="message" data-role={entry.role} data-kind={entry.kind} data-status={entry.status}>
       <span className="message-who">
@@ -59,12 +77,15 @@ function Entry({ entry }: { entry: ChatEntry }) {
       </span>
       {entry.actions?.length ? (
         <ul className="tool-lines" aria-label="Actions">
-          {entry.actions.map((a) => (
-            <li key={a.id} data-action={a.state}>
-              {ACTION_LABELS[a.state]}: {a.description}
-              {a.cancel_requested && (a.state === "running" || a.state === "verifying") ? " (stop requested)" : ""}
-            </li>
-          ))}
+          {entry.actions.map((a) => {
+            const { kind, label } = outcome(a);
+            return (
+              <li key={a.id} data-action={kind}>
+                {label}: {a.description}
+                {a.cancel_requested && (a.state === "running" || a.state === "verifying") ? " (stop requested)" : ""}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
       {tools?.length ? (

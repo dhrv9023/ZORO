@@ -2,6 +2,75 @@
 
 All notable changes to ZORO are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] — Phase 4.4: hybrid reasoning
+
+### Added
+- Gemini answers in a checked, structured form: a reply, steps for a plan, what is missing, or one question back.
+- Follow-ups such as "explain the second option" can go to Gemini with the last exchange or two, privacy-filtered.
+  An earlier answer is included only if a cloud model wrote it.
+- When a Gemini answer suggests opening or arranging an application you named, ZORO offers the command to say. It
+  does not run it.
+
+### Changed
+- "Recommend", "workflow" and "multi-step" count as signs of a demanding question.
+- A reply shows a Fallback badge when Gemini was wanted and the local model answered.
+
+## [Unreleased] — Phase 4.3: intelligence gateway and Gemini
+
+### Added
+- **Hybrid** mode: ZORO answers on this PC, and only demanding questions with nothing private in them go to Google
+  Gemini (`gemini-3.5-flash-lite` unless you choose another model). Replies show which model answered, and say why
+  when Gemini was wanted but not used.
+- A monthly cloud limit in rupees: ₹150 by default and never more than ₹200. The worst-case cost of a request is set
+  aside before it is sent.
+
+### Changed
+- In every cloud mode, only the message just typed is sent: no history, memories, PC status or tool results. A message
+  that looks private, or that depends on earlier ones, is answered locally.
+- Gemini is always counted at Google's list price, so it needs "Allow paid models" even on a free-tier key.
+- The Gemini key is read from `GEMINI_API_KEY` (or Windows Credential Manager), not typed into the settings page.
+- A request to a cloud model is never repeated automatically.
+
+## [Unreleased] — Phase 4.2.1: action truthfulness
+
+### Fixed
+- A reply written by a model can no longer pass itself off as a receipt: earlier receipts are not shown to the
+  model, and its sentences that claim, promise or imitate an operation are withheld.
+- "Bring it back", "restore it", "minimize it" and similar now act on the application last used in the
+  conversation, or ask which one.
+- "Is it still open?" and similar look at Windows instead of being answered from the conversation.
+
+### Changed
+- A short command-like message ZORO cannot read gets a plain "I didn't understand that" without a model.
+- After an operation, a model's remark about applications is followed by a line saying nothing was done.
+
+The wording check is pattern-based and can miss an unusual phrasing. A receipt always comes from the record.
+
+## [Unreleased] — Phase 4.2: desktop control foundation
+
+### Added
+- "Open Chrome", "Switch to Notepad", "Minimize", "Maximize" and "Restore" work for a fixed list of installed
+  applications, and "Is Calculator running?" is answered by looking. Every operation is checked afterwards.
+- The conversation tells a question back to you and a refusal apart from a failed attempt.
+
+### Changed
+- For an operation, or a question about what is running, the model sees only the current message. With earlier
+  turns in view the small local model repeated an old "Done" instead of calling the tool.
+
+ZORO still cannot close applications, type, click or run commands.
+
+## [Unreleased] — Phase 4.1S: credentials are never kept
+
+### Security
+- A password, key, token or other credential that ZORO recognises is not saved as a long-term memory, whether
+  the user asks for it or a model proposes it. The check is made where memories are written, on both the
+  proposed text and what the user said, and it refuses when it cannot decide.
+- A message that discloses a recognised credential is stored as a placeholder, as is the reply to it. Ordinary
+  replies that merely discuss passwords are kept. Detection is heuristic: a password in an unfamiliar wording
+  can still be kept.
+- `python -m zoro.security.credential_guard <database>` lists, without showing content, stored values that
+  look like credentials. Existing data is not changed.
+
 ## [Unreleased] — Phase 4.1: Action Engine foundation — 2026-12-12
 
 ### Added

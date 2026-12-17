@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from zoro.intelligence.budget import inr_per_usd, limit_inr
 from zoro.intelligence.catalog import (
     CATALOG,
     PROVIDER_IDS,
@@ -293,6 +294,9 @@ class UsageView(BaseModel):
     usage: MonthUsage
     monthly_budget_usd: float
     remaining_usd: float
+    limit_inr: float
+    spent_inr: float  # at the configured rate plus a margin for tax and bank charges
+    remaining_inr: float
     allow_paid: bool
 
 
@@ -301,9 +305,13 @@ async def usage(month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"),
                 svc: Services = Depends(services)) -> UsageView:
     summary = await svc.db.run(svc.usage.month_summary, month)
     settings = await svc.db.run(svc.settings.get)
+    limit, spent = limit_inr(settings), summary.paid_usd * inr_per_usd(settings)
     return UsageView(
         usage=summary,
         monthly_budget_usd=settings.monthly_budget_usd,
         remaining_usd=max(0.0, settings.monthly_budget_usd - summary.paid_usd),
+        limit_inr=limit,
+        spent_inr=spent,
+        remaining_inr=max(0.0, limit - spent),
         allow_paid=settings.allow_paid,
     )

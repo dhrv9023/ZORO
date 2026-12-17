@@ -10,6 +10,7 @@ _KEY_PATTERNS = [
     re.compile(r"\bsk-[A-Za-z0-9_\-]{20,}"),
     re.compile(r"\bgsk_[A-Za-z0-9]{16,}"),
     re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"),
+    re.compile(r"\bAQ\.[0-9A-Za-z_\-]{20,}"),  # Google "auth" keys, issued since 2026
     re.compile(r"(?i)(x-api-key[\"']?\s*[:=]\s*[\"']?)[^\s\"',}]{8,}"),
     re.compile(r"(?i)([?&]key=)[^&\s]+"),
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9_\-\.=]{16,}"),

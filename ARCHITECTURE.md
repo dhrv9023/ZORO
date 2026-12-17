@@ -97,14 +97,14 @@ Claude pricing (per million tokens, input/output, Anthropic list prices checked 
 These four are the only prices built into ZORO (`intelligence/pricing.py`). OpenRouter prices come
 from its live model list. Any other paid model needs prices you enter, or it is blocked.
 
-**Default cost is $0.** The default mode is `local_only`. Groq and Gemini are used on their free
-tiers, and OpenRouter defaults to `:free` models. Paid calls need `allow_paid` (off by default)
-and are checked before every request against `monthly_budget_usd` (default $5), using this month's
-spend plus the request's worst-case cost.
+**Default cost is $0.** The default mode is `local_only`. Groq is used on its free tier,
+ and OpenRouter defaults to `:free` models. Paid calls need `allow_paid` (off by default)
+and are checked before every request against the monthly limit (₹150 by default, at most ₹200), using
+this month's spend plus the request's worst-case cost.
 
 For reference: 50 Claude requests a day at about 6K input and 800 output tokens each would cost
 around $40–55 a month on Opus 5.5 with prompt caching, but well under $1 a month on Haiku 5.5.
-A $5 budget therefore suits Haiku-class models.
+The limit therefore suits Haiku-class models.
 
 ---
 
@@ -185,11 +185,13 @@ Override the location with `ZORO_DATA_DIR`.
 - **Pricing** (`pricing.py`) classes every call as `free`, `paid` or `unknown`:
   - Built-in prices are Anthropic's list prices only, checked 2026-12-02.
   - OpenRouter prices come from its live model list.
-  - Groq and Gemini are assumed to be on their free tiers unless you declare them paid.
+  - Gemini is always counted at Google's list price, whatever tier the key is on (4.3).
+  - Groq is assumed to be on its free tier unless you declare it paid.
   - Custom endpoints are `unknown` until you declare them.
   - `unknown` is never called.
 - **Router** (`router.py`), by mode:
   - `local_only`: Ollama only. This is the default.
+  - `hybrid` (4.3): local; demanding questions go to Gemini, then local.
   - `auto`: fast questions go local, then cloud; deep questions go cloud, then local.
   - `cloud_preferred`: cloud, then local.
   - `pinned`: the pinned provider, then local.
@@ -269,7 +271,7 @@ settings reference: [VOICE.md](VOICE.md).
   registry was created to accept them; ZORO's own registry is not. Errors never
   echo argument values, and the log records only the tool name, success and duration.
 - **(implemented, P2)** Tools: `get_system_status`, `get_datetime`, `remember`, `search_memory`,
-  `list_recent_conversations`. None of them run shell commands, run code, write files or control apps.
+  `list_recent_conversations`. None of them run shell commands, run code or write files.
 - **(implemented, P4.1)** The Action Engine, `backend/zoro/actions/`. Every tool call passes through it:
   - **Two signals.** `intelligence/intent.py` classifies the user's message by sentence structure, without a
     model. A side effect needs a confident *action* there **and** a valid proposal from the model. Unclear
@@ -289,11 +291,41 @@ settings reference: [VOICE.md](VOICE.md).
   - **Storage.** `actions`, `action_approvals` and the append-only `action_events`. Secrets and the arguments of
     private tools are not stored; deleting a conversation removes its text from the action log. Schema version 3
     is reserved and empty, because an unreleased build used that number.
-  - No tool that operates the computer exists yet.
+- **(implemented, P4.4)** Hybrid reasoning. It supersedes "only the message just typed" below.
+  - **Structured answers** (`reasoning.py`): a Gemini question turn returns a strict schema. ZORO writes the reply
+    from it and passes it through the truth check. Proposed calls are never executed in such a turn; they are offered
+    as commands only for applications the user named. Operations still go through the action engine.
+  - **Follow-ups** (`cloud.earlier_context`): at most two earlier exchanges. Receipts, private messages and locally
+    written answers are not sent; if the follow-up needs one of those, it is answered locally.
+- **(implemented, P4.3)** Intelligence gateway (`intelligence/gateway.py`), the only way a model is called. It
+  supersedes the earlier notes on cloud history, Gemini's free tier and the dollar budget:
+  - **Route.** `router.py` orders the providers. `hybrid` is local unless `cloud.needs_reasoning` finds several signs
+    of hard work in a question; operations are never sent. `cloud.keep_local` overrides every mode.
+  - **Boundary.** `cloud.minimal` rebuilds each cloud request from an allowlist: a fixed prompt, the date, the
+    message, and the desktop tools when an operation was asked for. A tool that was not offered is refused.
+  - **Budget.** `budget.py` reserves the worst case in `usage_ledger` in one statement, then corrects it. The limit is
+    `min(monthly_budget_inr, 200)`, at `usd_inr_rate` plus 25% for tax and bank charges.
+  - **One request per turn** to a cloud model. Failure falls back to the local model once, and says so.
+- **(implemented, P4.2.1)** Truthfulness at the response boundary:
+  - **Sources.** Operations are reported by `receipts.py` from the current turn's record; application state by a
+    recorded read-only look. Neither is taken from model text.
+  - **Outgoing model text** is released a sentence at a time through `intelligence/truth.py`, which withholds claims,
+    promises and receipt imitations. It is a pattern check, so it reduces this risk and does not remove it.
+  - **History.** Backend-written replies are marked (provider `zoro`, model `record`) and are not shown to models.
+  - **References** ("it", "that app") are resolved by `desktop/context.py` from this conversation's actions and
+    messages; with more than one candidate, or none, ZORO asks.
+- **(implemented, P4.2)** Desktop control, `backend/zoro/desktop/` and `execution/desktop_tools.py`: open an approved
+  application, switch to it, minimize, maximize or restore its window, and see what is running.
+  - **Approved applications** are a fixed list (`catalog.py`). Windows is asked only whether and where each is
+    installed. A running process counts only if its file or package identity matches.
+  - **The user's words decide.** `requests.py` finds the operation and application independently; a tool is offered
+    and accepted only if it matches, so a model cannot substitute another one.
+  - **Outcomes** come from a second look at Windows. No input is synthesised, and nothing is closed or ended.
+  - See `docs/PHASE_4_2_DESKTOP_CONTROL_IMPLEMENTATION.md`.
 - The LLM can only call registered tools. There is no raw shell tool. A `run_command` tool runs
   only allow-listed command templates.
-- Planned tools: launch app, open URL, search files, read file (allow-listed roots), move/rename
-  (with undo journal), system info, Playwright browser actions, window focus (pywinauto).
+- Planned tools: open URL, search files, read file (allow-listed roots), move/rename
+  (with undo journal), system info, Playwright browser actions.
 
 ### G. Personal intelligence (`backend/zoro/personal/`), Phase 5
 

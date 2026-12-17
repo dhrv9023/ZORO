@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import ssl
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -12,6 +13,7 @@ import httpx
 from zoro.intelligence.base import Provider, system_text
 from zoro.intelligence.errors import (
     AuthError,
+    ConnectionLost,
     EmptyResponse,
     InvalidRequest,
     ModelNotFound,
@@ -34,7 +36,7 @@ from zoro.intelligence.types import (
     Usage,
 )
 
-_TIMEOUT_MS = 120_000
+_TIMEOUT_MS = 60_000
 _REFUSAL_REASONS = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY"}
 
 
@@ -110,7 +112,19 @@ class GeminiProvider(Provider):
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=_TIMEOUT_MS))
+            # Check certificates against the operating system's store, not only Python's bundled
+            # list: antivirus HTTPS scanning (e.g. Norton) re-signs connections with a root that
+            # only Windows knows. Verification stays on.
+            trust = {"verify": ssl.create_default_context()}
+            client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(
+                    timeout=_TIMEOUT_MS,
+                    client_args=trust,
+                    async_client_args=trust,
+                    retry_options=types.HttpRetryOptions(attempts=1),  # a retry may be billed again
+                ),
+            )
         self._client = client
 
     async def list_models(self) -> list[ModelInfo]:
@@ -155,6 +169,13 @@ class GeminiProvider(Provider):
             max_output_tokens=request.max_output_tokens,
             tools=tools,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            store=False,  # ask Google not to keep the exchange
+            response_mime_type="application/json" if request.output_schema else None,
+            response_json_schema=request.output_schema,
+            # Thinking is billed as output and shares its limit.
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
+            if request.effort and request.model.startswith("gemini-3")
+            else None,
         )
         usage: Usage | None = None
         finish: StopReason = "end"
@@ -233,7 +254,8 @@ class GeminiProvider(Provider):
             if code in (401, 403) or (code == 400 and "API key" in message):
                 return AuthError(self.id, "The API key was rejected")
             if code == 404:
-                return ModelNotFound(self.id, message)
+                # Google's own text names API methods; the user needs the plain fact.
+                return ModelNotFound(self.id, "That Gemini model is not available to this key")
             if code == 429:
                 return RateLimited(self.id, "Rate limited or quota exhausted")
             if code == 400:
@@ -243,6 +265,8 @@ class GeminiProvider(Provider):
             return ProviderError(self.id, f"HTTP {code}: {message}")
         if isinstance(exc, httpx.TimeoutException | TimeoutError):
             return ProviderTimeout(self.id, "Request timed out")
-        if isinstance(exc, httpx.TransportError | OSError):
+        if isinstance(exc, httpx.ConnectError):
             return Offline(self.id, "Could not reach Gemini")
+        if isinstance(exc, httpx.TransportError | OSError):
+            return ConnectionLost(self.id, "The connection to Gemini was lost")
         return ProviderError(self.id, f"Unexpected Gemini error: {type(exc).__name__}")

@@ -196,12 +196,12 @@ function applyServerEvent(state: ZoroState, event: ServerEvent): ZoroState {
         return { ...e, tools: [...tools, { call_id: event.data.call_id, name: event.data.name, status: event.data.status }] };
       });
     case "action.updated": {
-      const { turn_id, id, call_id, description, state: step, cancel_requested } = event.data;
+      const { turn_id, id, call_id, description, state: step, error_code, cancel_requested } = event.data;
       // An action may outlive its turn (for example while it waits for approval): update it in
       // place, but never invent a new chat entry for it.
       if (!state.messages.some((m) => m.id === replyId(turn_id))) return state;
       return updateReply(state, turn_id, (e) => {
-        const action = { id, call_id, description, state: step, cancel_requested };
+        const action = { id, call_id, description, state: step, error_code, cancel_requested };
         const known = (e.actions ?? []).some((a) => a.id === id);
         return {
           ...e,

@@ -1,4 +1,5 @@
-"""Conversation history. Message text is stored with API-key-shaped strings masked."""
+"""Conversation history. API-key-shaped strings are masked, and a message that carries a password or
+other credential is replaced by a fixed placeholder."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from zoro.memory.database import Database
+from zoro.security.credential_guard import WITHHELD, holds_credential, reply_holds_credential
 from zoro.security.secret_filter import mask_keys
 
 Role = Literal["user", "assistant", "notice"]
@@ -47,6 +49,12 @@ class ConversationSummary(BaseModel):
     message_count: int
 
 
+def _storable(text: str, role: str = "user") -> str:
+    masked = mask_keys(text)
+    holds = holds_credential if role == "user" else reply_holds_credential
+    return WITHHELD if holds(masked) else masked
+
+
 def _title_from(text: str) -> str:
     line = " ".join(text.split())
     return line if len(line) <= TITLE_LENGTH else line[: TITLE_LENGTH - 1].rstrip() + "…"
@@ -80,7 +88,7 @@ class ConversationStore:
         conversation_id = uuid.uuid4().hex
         self._db.execute(
             "INSERT INTO conversations (id, title) VALUES (?, ?)",
-            (conversation_id, _title_from(mask_keys(first_text))),
+            (conversation_id, _title_from(_storable(first_text))),
         )
         return conversation_id
 
@@ -102,7 +110,17 @@ class ConversationStore:
             cursor = conn.execute(
                 "INSERT INTO messages (conversation_id, role, content, status, provider, model, "
                 "location, language, tools_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (conversation_id, role, mask_keys(content), status, provider, model, location, language, tools_json),
+                (
+                    conversation_id,
+                    role,
+                    _storable(content, role),
+                    status,
+                    provider,
+                    model,
+                    location,
+                    language,
+                    tools_json,
+                ),
             )
             conn.execute(f"UPDATE conversations SET updated_at = {_NOW} WHERE id = ?", (conversation_id,))
             return int(cursor.lastrowid or 0)

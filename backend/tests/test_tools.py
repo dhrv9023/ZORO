@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -124,14 +125,19 @@ def test_execute_validation_timeouts_and_errors(svc: Services) -> None:
 
 def test_builtin_tools_are_routine_and_strict(svc: Services) -> None:
     names = set(svc.tools.names())
-    assert names == {"get_system_status", "get_datetime", "remember", "search_memory", "list_recent_conversations"}
+    assert names == {
+        "get_system_status", "get_datetime", "remember", "search_memory", "list_recent_conversations",
+        "open_app", "focus_app", "minimize_app", "maximize_app", "restore_app",
+        "is_app_running", "list_running_apps", "list_available_apps",
+    }
     for spec in svc.tools.specs():
         assert spec.parameters["additionalProperties"] is False
         assert set(spec.parameters["required"]) == set(spec.parameters["properties"])
 
 
 def test_memory_tools(svc: Services) -> None:
-    ctx = ctx_for(svc)
+    # The action engine always says what the user asked; `remember` refuses to write without it.
+    ctx = replace(ctx_for(svc), user_request="Remember my favourite cricket team")
 
     def call(name: str, args: dict[str, Any], allowed: bool = True) -> Any:
         permit = Permit("test", operation_key(name, args)) if allowed else None

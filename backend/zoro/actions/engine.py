@@ -14,7 +14,7 @@ import contextlib
 import json
 import logging
 from collections.abc import Awaitable, Coroutine
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from zoro.actions.model import (
@@ -36,6 +36,7 @@ from zoro.execution.registry import (
     Tool,
     ToolArgs,
     ToolContext,
+    ToolRefused,
     Verification,
     VerificationStatus,
     operation_key,
@@ -84,6 +85,7 @@ class Outcome:
     action: Action
     content: str  # for the model; may hold private results, so it is never stored
     repeated: bool = False  # `action` is an earlier one: nothing was run this time
+    final: bool = False  # refused, and no other proposal could do what the user asked
 
     @property
     def refused(self) -> bool:
@@ -170,6 +172,7 @@ class ActionEngine:
             for spec in tools.specs()
             if (tool := tools.get(spec.name)) is not None
             and self.policy.decide(tool, intent).verdict != Verdict.DENY
+            and tool.suits(ctx.user_request)
         ]
 
     def can_act(self, ctx: ToolContext, intent: IntentResult) -> bool:
@@ -234,6 +237,7 @@ class ActionEngine:
         planned: Action | None,
     ) -> Outcome:
         await self._db.run(self.store.expire_approvals)
+        ctx = replace(ctx, user_request=request.text)
         about: dict[str, Any] = {
             "request_id": request.request_id,
             "conversation_id": request.conversation_id,
@@ -248,13 +252,23 @@ class ActionEngine:
         decision = self.policy.decide(tool, request.intent)
         if decision.verdict == Verdict.DENY:
             return await self._refuse(about, name, tool, decision.code, decision.reason)
+        if not tool.suits(request.text):
+            why = "The user did not ask for this operation."
+            return await self._refuse(about, name, tool, "not_requested", why)
+        described: str | None = None
+        if tool.prepare is not None:
+            try:
+                prepared = await tool.prepare(ctx, args)
+            except ToolRefused as exc:
+                return await self._refuse(about, name, tool, exc.code, str(exc), exc.final)
+            args, described = prepared.args, prepared.description
         parameters = args.model_dump(mode="json")
         if not tool.private and secret_reason(json.dumps(parameters, ensure_ascii=False)):
             why = "ZORO does not pass passwords, keys or ID numbers to tools."
             return await self._refuse(about, name, tool, "contains_secret", why)
 
         operation: dict[str, Any] = {
-            "description": describe(tool, parameters),
+            "description": described or describe(tool, parameters),
             "tool": tool.name,
             "permission": tool.permission,
             "idempotent": tool.idempotent,
@@ -285,7 +299,13 @@ class ActionEngine:
         return await self._execute(run, action, tool, args, ctx)
 
     async def _refuse(
-        self, about: dict[str, Any], name: str, tool: Tool | None, code: str, message: str
+        self,
+        about: dict[str, Any],
+        name: str,
+        tool: Tool | None,
+        code: str,
+        message: str,
+        final: bool = False,
     ) -> Outcome:
         """The proposal was the model's doing, not the user's: it is logged but not announced."""
         action, _ = await self._db.run(
@@ -297,7 +317,7 @@ class ActionEngine:
         )
         action = await self._db.run(self.store.end, action.id, S.FAILED, code, message)
         log.info("Refused a proposed tool call: %s", code)
-        return Outcome(action, message)
+        return Outcome(action, message, final=final)
 
     # --- execution and verification ------------------------------------------------------------
 
@@ -369,6 +389,7 @@ class ActionEngine:
             why = "It is no longer exactly the operation that was approved."
             return await self._cancel(action_id, "changed", why)
         run = _Run()
+        ctx = replace(ctx, user_request=action.user_request)
         work = self._execute(run, action, tool, args, ctx)
         return (await self._uninterrupted(run, work)).action
 
